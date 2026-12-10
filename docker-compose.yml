@@ -1,0 +1,77 @@
+name: ai-rp-companion
+
+x-gpu: &gpu
+  deploy:
+    resources:
+      reservations:
+        devices:
+          - driver: nvidia
+            count: all
+            capabilities: [gpu]
+
+services:
+  web:
+    build: ./frontend
+    ports:
+      # 127.0.0.1 only by default. Set BIND_ADDRESS=0.0.0.0 to open it to your LAN (e.g. for a phone).
+      - "${BIND_ADDRESS:-127.0.0.1}:${PORT:-8080}:80"
+    depends_on: [backend]
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: ./backend
+      args:
+        WITH_NSFW_CLASSIFIER: ${WITH_NSFW_CLASSIFIER:-false}
+    environment:
+      RPC_LLM_BASE_URL: ${LLM_BASE_URL:-http://ollama:11434/v1}
+      RPC_LLM_API_KEY: ${LLM_API_KEY:-ollama}
+      RPC_LLM_MODEL: ${LLM_MODEL:-mistral-nemo}
+      RPC_OLLAMA_URL: http://ollama:11434
+      RPC_COMFYUI_URL: http://comfyui:8188
+      RPC_CONTEXT_TOKENS: ${CONTEXT_TOKENS:-8192}
+      RPC_NSFW_CLASSIFIER: ${WITH_NSFW_CLASSIFIER:-false}
+    volumes:
+      - app-data:/data
+      - ./scenarios:/app/scenarios:ro
+      - ./workflows:/app/workflows:ro
+    depends_on: [ollama, comfyui]
+    restart: unless-stopped
+
+  ollama:
+    image: ollama/ollama:latest
+    <<: *gpu
+    environment:
+      OLLAMA_CONTEXT_LENGTH: ${CONTEXT_TOKENS:-8192}
+      OLLAMA_KEEP_ALIVE: 15m
+    volumes:
+      - ollama:/root/.ollama
+    restart: unless-stopped
+
+  comfyui:
+    build: ./comfyui
+    <<: *gpu
+    volumes:
+      - comfy-models:/opt/ComfyUI/models
+      - comfy-output:/opt/ComfyUI/output
+    restart: unless-stopped
+
+  # One-shot: pulls the LLM and downloads image weights on first start, then exits.
+  models:
+    image: curlimages/curl:8.11.0
+    user: root
+    entrypoint: ["sh", "/scripts/download-models.sh"]
+    environment:
+      LLM_MODEL: ${LLM_MODEL:-mistral-nemo}
+      IMAGE_STYLES: ${IMAGE_STYLES:-anime realistic}
+    volumes:
+      - comfy-models:/models
+      - ./scripts:/scripts:ro
+    depends_on: [ollama]
+    restart: "no"
+
+volumes:
+  app-data:
+  ollama:
+  comfy-models:
+  comfy-output:

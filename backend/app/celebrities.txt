@@ -1,0 +1,66 @@
+# Names of real, well-known people blocked in image prompts. One per line, case-insensitive.
+# This is a deterministic baseline, not a complete list. Add names freely.
+Taylor Swift
+Scarlett Johansson
+Emma Watson
+Margot Robbie
+Jennifer Lawrence
+Angelina Jolie
+Gal Gadot
+Ariana Grande
+Billie Eilish
+Selena Gomez
+Zendaya
+Sydney Sweeney
+Ana de Armas
+Natalie Portman
+Emma Stone
+Anne Hathaway
+Kim Kardashian
+Kylie Jenner
+Beyonce
+Beyoncé
+Rihanna
+Lady Gaga
+Megan Fox
+Jenna Ortega
+Millie Bobby Brown
+Elizabeth Olsen
+Dua Lipa
+Olivia Rodrigo
+Sabrina Carpenter
+Florence Pugh
+Anya Taylor-Joy
+Keanu Reeves
+Tom Cruise
+Brad Pitt
+Leonardo DiCaprio
+Johnny Depp
+Henry Cavill
+Chris Hemsworth
+Ryan Gosling
+Timothée Chalamet
+Timothee Chalamet
+Elon Musk
+Donald Trump
+Joe Biden
+Barack Obama
+Vladimir Putin
+Volodymyr Zelensky
+Mark Zuckerberg
+Pedro Pascal
+Jason Momoa
+Cillian Murphy
+Robert Pattinson
+Tom Holland
+Harry Styles
+Jennifer Aniston
+Kate Upton
+Kendall Jenner
+Gigi Hadid
+Bella Hadid
+Cardi B
+Nicki Minaj
+Doja Cat
+Shakira
+Jennifer Lopez

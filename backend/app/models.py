@@ -1,0 +1,66 @@
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import JSON, Column
+from sqlmodel import Field, SQLModel
+
+
+def now() -> datetime:
+    return datetime.now(UTC)
+
+
+class Scenario(SQLModel, table=True):
+    id: str = Field(primary_key=True)
+    card: dict[str, Any] = Field(sa_column=Column(JSON, nullable=False))
+    bundled: bool = False
+    reference_image_id: int | None = None
+    created_at: datetime = Field(default_factory=now)
+
+
+class GameSession(SQLModel, table=True):
+    __tablename__ = "game_session"
+
+    id: int | None = Field(default=None, primary_key=True)
+    scenario_id: str = Field(foreign_key="scenario.id", index=True, ondelete="CASCADE")
+    player_name: str
+    language: str = "en"
+    beat_index: int = 0
+    beat_turns: int = 0
+    turns_since_image: int = 0
+    summary: str = ""
+    facts: list[str] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
+    summarized_upto: int = 0  # id of the last message folded into the summary
+    created_at: datetime = Field(default_factory=now)
+    updated_at: datetime = Field(default_factory=now)
+
+
+class Message(SQLModel, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    session_id: int = Field(foreign_key="game_session.id", index=True, ondelete="CASCADE")
+    role: str  # "user" | "assistant"
+    content: str
+    beat_index: int = 0  # beat state right after this message, used to roll back on truncate
+    created_at: datetime = Field(default_factory=now)
+
+
+class Image(SQLModel, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    scenario_id: str = Field(foreign_key="scenario.id", index=True, ondelete="CASCADE")
+    session_id: int | None = Field(default=None, foreign_key="game_session.id", index=True, ondelete="CASCADE")
+    after_message_id: int | None = None
+    kind: str = "scene"  # "portrait" | "scene"
+    hint: str = ""  # scene description used to build the prompt when prompt is empty
+    prompt: str = ""
+    negative: str = ""
+    seed: int = 0
+    style: str = "anime"
+    status: str = "queued"  # queued | running | done | failed
+    error: str | None = None
+    filename: str | None = None
+    blurred: bool = False
+    created_at: datetime = Field(default_factory=now)
+
+
+class Setting(SQLModel, table=True):
+    key: str = Field(primary_key=True)
+    value: Any = Field(sa_column=Column(JSON))

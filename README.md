@@ -1,0 +1,93 @@
+# AI RP Companion
+
+Local, open-source roleplay with an AI character. Pick a story, play the second character, and the AI plays its hero, describes actions, and sends generated scene photos with a consistent face at key moments. No accounts, no subscriptions, nothing leaves your machine.
+
+- 3 bundled stories (romance, sci-fi, fantasy) with chapters ("beats"), in **English, Ukrainian and Russian**
+- Streaming chat: `*actions*` in italics, speech as plain text; regenerate, edit, delete-from-here
+- Scene photos via ComfyUI + IP-Adapter (same face every time), editable prompt and regeneration
+- Transparent memory: an editable story summary and key facts
+- Import of **Character Card V2** (`.json` or `.png` from SillyTavern, Chub…)
+- Several saves per story, mobile-friendly UI
+
+## Quick start
+
+Requirements: Docker with the NVIDIA Container Toolkit, and an NVIDIA GPU (around 12 GB VRAM recommended, not yet measured).
+
+```bash
+cp .env.example .env    # optional
+docker compose up -d --build
+```
+
+Open <http://127.0.0.1:8080>. On first start, the `models` service pulls the LLM and downloads the SDXL and IP-Adapter weights (≈ 20 GB). Follow it with `docker compose logs -f models`. The UI shows a banner until the models are ready.
+
+### Models
+
+| Part | Default | Change via |
+| --- | --- | --- |
+| LLM | `mistral-nemo` (12B, multilingual) via Ollama | `LLM_MODEL` in `.env`, or Settings in the UI |
+| Anime | Illustrious XL v0.1 | `IMAGE_STYLES`, `CKPT_ANIME_URL` |
+| Realistic | RealVisXL V4.0 | `IMAGE_STYLES`, `CKPT_REALISTIC_URL` |
+| Face consistency | IP-Adapter Plus Face SDXL | `workflows/scene_ipadapter.json` |
+
+Weights are not part of the repo. Check each model's license before use. Any OpenAI-compatible server works for text (llama.cpp server, KoboldCpp, OpenRouter): set `LLM_BASE_URL` and `LLM_API_KEY`.
+
+## How it works
+
+```
+browser ──► web (nginx) ──► backend (FastAPI + SQLite)
+                                   ├─► ollama   (chat, beat checks, memory summaries, image tags)
+                                   └─► comfyui  (SDXL + IP-Adapter, one job at a time)
+```
+
+On each turn the backend:
+
+1. Builds the prompt from the rules, the card, the current beat, memory, style examples and recent history (examples are dropped first when context is tight).
+2. Streams the reply over SSE, using stop strings plus post-processing so the model never writes the player's lines.
+3. Asks the LLM for a short JSON verdict on whether the beat is done. When a beat advances, it queues a scene photo (at most one automatic photo every 5 turns).
+4. Every ~20 messages, folds older messages into the summary and the fact list.
+
+The first image for a character is a portrait generated in the app. That portrait becomes the IP-Adapter reference, so every later scene keeps the same face. A `lora` in the card's `appearance` gets wired in automatically. You can drop your own ComfyUI workflows (API format) into `workflows/`. Placeholders: `{{POSITIVE}} {{NEGATIVE}} {{SEED}} {{CHECKPOINT}} {{WIDTH}} {{HEIGHT}} {{STEPS}} {{CFG}} {{SAMPLER}} {{SCHEDULER}} {{REFERENCE}}`.
+
+## Writing a scenario
+
+A scenario is a Character Card V2. Our extra fields live in `data.extensions.rp_companion`, so cards stay compatible with other apps. See [`scenarios/mira.json`](scenarios/mira.json).
+
+| Field | Purpose |
+| --- | --- |
+| `age` | **Required, ≥ 18** |
+| `content_rating` | `sfw` / `nsfw` |
+| `tagline` | One-line pitch shown in the library |
+| `player_role` | `default_name`, `summary` |
+| `beats[]` | `goal`, `exit` (transition condition), `image` (English scene hint) |
+| `appearance` | `style` (`anime`/`realistic`), `tags`, optional `lora` |
+| `translations.{uk,ru}` | Translated card fields, `player_role`, and beat `goal`/`exit` |
+
+Imported cards without `age` or `content_rating` ask for them in the UI.
+
+## Safety
+
+These rules are built into the code and can't be switched off:
+
+- **Adults only.** `age ≥ 18` is required, card text is scanned for signs of minors (EN/UK/RU), and every image prompt gets safety negative tags.
+- **No real people.** Reference photos are only generated inside the app (no uploads), and image prompts are filtered against `backend/app/celebrities.txt`.
+- **NSFW is off by default.** Turning it on requires 18+ confirmation. While it's off, the story prompt stays SFW, NSFW negative tags are added, and with `WITH_NSFW_CLASSIFIER=true` flagged images are blurred.
+- **Local only.** No telemetry. The UI binds to `127.0.0.1`. Set `BIND_ADDRESS=0.0.0.0` for LAN access; note there is no login.
+
+## Development
+
+```bash
+# backend
+cd backend
+uv venv && uv pip install -r requirements-dev.txt
+.venv/Scripts/python -m pytest          # or .venv/bin/python on Linux/macOS
+.venv/Scripts/python -m uvicorn app.main:app --reload --port 8000
+
+# frontend (proxies /api to :8000)
+cd frontend && npm install && npm run dev
+```
+
+The backend defaults to Ollama at `localhost:11434` and ComfyUI at `localhost:8188`. Override them with `RPC_*` env vars (see `backend/app/config.py`). Tests use a fake LLM and a fake ComfyUI, so no GPU is needed.
+
+## License
+
+MIT

@@ -1,0 +1,74 @@
+import json
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from . import db as dbmod
+from .api import router
+from .cards import CardError, normalize_card, validate_card
+from .config import config
+from .engine import Engine
+from .images import ComfyClient, ImageService, NsfwChecker
+from .llm import OpenAICompatLLM
+from .models import Scenario
+from .safety import SafetyError
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+log = logging.getLogger("rp_companion")
+
+
+def load_bundled_scenarios() -> int:
+    """Upsert scenarios/*.json. Cards go through the same validation as imports."""
+    count = 0
+    with dbmod.new_session() as db:
+        for path in sorted(config.scenarios_dir.glob("*.json")):
+            try:
+                card = validate_card(normalize_card(json.loads(path.read_text(encoding="utf-8"))))
+            except (CardError, SafetyError, ValueError) as e:
+                log.error("Skipping bundled scenario %s: %s", path.name, e)
+                continue
+            sc = db.get(Scenario, path.stem)
+            if sc is None:
+                db.add(Scenario(id=path.stem, card=card, bundled=True))
+            else:
+                sc.card, sc.bundled = card, True
+                db.add(sc)
+            count += 1
+        db.commit()
+    return count
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    if dbmod.engine is None:
+        dbmod.init_engine()
+    config.images_dir.mkdir(parents=True, exist_ok=True)
+    log.info("Loaded %d bundled scenarios", load_bundled_scenarios())
+
+    if not hasattr(app.state, "llm"):
+        app.state.llm = OpenAICompatLLM(config.llm_base_url, config.llm_api_key)
+    if not hasattr(app.state, "images"):
+        app.state.images = ImageService(
+            ComfyClient(config.comfyui_url), app.state.llm, NsfwChecker(config.nsfw_classifier, config.nsfw_classifier_model)
+        )
+    app.state.engine = Engine(app.state.llm, app.state.images)
+    app.state.images.start()
+    try:
+        yield
+    finally:
+        await app.state.images.stop()
+        if hasattr(app.state.llm, "aclose"):
+            await app.state.llm.aclose()
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(title="AI RP Companion", version="0.1.0", lifespan=lifespan)
+    app.add_middleware(CORSMiddleware, allow_origins=config.cors_origins, allow_methods=["*"], allow_headers=["*"])
+    app.include_router(router)
+    return app
+
+
+app = create_app()
