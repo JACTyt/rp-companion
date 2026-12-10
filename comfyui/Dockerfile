@@ -1,9 +1,10 @@
 # ComfyUI with IP-Adapter Plus nodes. Weights live in the comfy-models volume (see scripts/download-models.sh).
-FROM nvidia/cuda:12.4.1-runtime-ubuntu22.04
+# CUDA 12.8 wheels are required for RTX 50xx (Blackwell) and still support RTX 20xx and newer.
+FROM nvidia/cuda:12.8.1-runtime-ubuntu22.04
 
 ARG COMFYUI_REF=master
 ARG IPADAPTER_REF=main
-ARG TORCH_INDEX=https://download.pytorch.org/whl/cu124
+ARG TORCH_INDEX=https://download.pytorch.org/whl/cu128
 
 ENV DEBIAN_FRONTEND=noninteractive PIP_NO_CACHE_DIR=1 PYTHONUNBUFFERED=1
 RUN apt-get update \

@@ -49,7 +49,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     log.info("Loaded %d bundled scenarios", load_bundled_scenarios())
 
     if not hasattr(app.state, "llm"):
-        app.state.llm = OpenAICompatLLM(config.llm_base_url, config.llm_api_key)
+        app.state.llm = OpenAICompatLLM(
+            config.llm_base_url, config.llm_api_key, reasoning_effort=config.llm_reasoning_effort
+        )
     if not hasattr(app.state, "images"):
         app.state.images = ImageService(
             ComfyClient(config.comfyui_url), app.state.llm, NsfwChecker(config.nsfw_classifier, config.nsfw_classifier_model)

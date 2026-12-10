@@ -21,6 +21,8 @@ class Config(BaseSettings):
     ollama_url: str = "http://localhost:11434"
     context_tokens: int = 8192
     max_reply_tokens: int = 400
+    # Sent as `reasoning_effort` to switch off hidden thinking. Set empty for servers that reject the field.
+    llm_reasoning_effort: str = "none"
 
     comfyui_url: str = "http://localhost:8188"
     checkpoint_realistic: str = "RealVisXL_V4.0.safetensors"

@@ -27,6 +27,7 @@ services:
       RPC_LLM_BASE_URL: ${LLM_BASE_URL:-http://ollama:11434/v1}
       RPC_LLM_API_KEY: ${LLM_API_KEY:-ollama}
       RPC_LLM_MODEL: ${LLM_MODEL:-mistral-nemo}
+      RPC_LLM_REASONING_EFFORT: ${LLM_REASONING_EFFORT-none}
       RPC_OLLAMA_URL: http://ollama:11434
       RPC_COMFYUI_URL: http://comfyui:8188
       RPC_CONTEXT_TOKENS: ${CONTEXT_TOKENS:-8192}

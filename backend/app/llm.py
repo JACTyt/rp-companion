@@ -29,8 +29,10 @@ class LLM(Protocol):
 
 
 class OpenAICompatLLM:
-    def __init__(self, base_url: str, api_key: str = "", timeout: float = 300.0):
+    def __init__(self, base_url: str, api_key: str = "", timeout: float = 300.0, reasoning_effort: str = ""):
         self.base_url = base_url.rstrip("/")
+        # Thinking models (Gemma 4, Qwen 3…) otherwise spend the reply budget on hidden reasoning.
+        self.extra: dict[str, Any] = {"reasoning_effort": reasoning_effort} if reasoning_effort else {}
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         self._client = httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=10.0), headers=headers)
 
@@ -42,7 +44,7 @@ class OpenAICompatLLM:
     ) -> AsyncIterator[str]:
         body = {
             "model": model, "messages": messages, "stream": True, "stop": stop[:4],
-            "max_tokens": max_tokens, "temperature": temperature,
+            "max_tokens": max_tokens, "temperature": temperature, **self.extra,
         }
         try:
             async with self._client.stream("POST", f"{self.base_url}/chat/completions", json=body) as resp:
@@ -73,6 +75,7 @@ class OpenAICompatLLM:
     ) -> str:
         body: dict[str, Any] = {
             "model": model, "messages": messages, "stream": False, "max_tokens": max_tokens, "temperature": temperature,
+            **self.extra,
         }
         if json_mode:
             body["response_format"] = {"type": "json_object"}
