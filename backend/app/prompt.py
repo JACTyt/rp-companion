@@ -1,11 +1,11 @@
-"""Prompt assembly: system rules, card, current beat, memory, style examples, recent history (in that order)."""
+"""Prompt assembly: system rules, card, story direction, memory, style examples, recent history (in that order)."""
 
 import re
 from typing import Any
 
 from .cards import LANGUAGES, apply_macros
 
-BEAT_NUDGE_AFTER_TURNS = 15
+SCENE_NUDGE_AFTER_TURNS = 8
 
 
 def estimate_tokens(text: str) -> int:
@@ -47,19 +47,17 @@ def card_block(view: dict[str, Any], user: str) -> str:
     return "\n".join(parts)
 
 
-def beat_block(view: dict[str, Any], beat_index: int, beat_turns: int) -> str:
-    beats = view.get("beats") or []
-    if not beats:
-        return ""
-    if beat_index >= len(beats):
-        return "## Story\nThe planned story is complete. Continue freely, following the player's lead."
-    b = beats[beat_index]
-    text = f"## Current story beat ({beat_index + 1}/{len(beats)})\nGoal: {b['goal']}"
-    if b.get("exit"):
-        if beat_turns >= BEAT_NUDGE_AFTER_TURNS:
-            text += f"\nThe scene has lingered too long. In this reply, actively move the story toward: {b['exit']}"
-        else:
-            text += f"\nGently steer the scene toward: {b['exit']}. Don't rush it; let it happen naturally."
+def story_block(char: str, user: str, scene_turns: int) -> str:
+    """No script: the card only sets the stage, so the model has to keep the plot alive itself."""
+    text = (
+        "## Story direction\n"
+        "There is no fixed plot. Improvise the story together with "
+        f"{user}: follow their choices, and keep it moving with your own initiative. Bring in events, "
+        f"complications, secrets, other characters, and changes of place or time when it fits. {char} has goals "
+        "and feelings of their own and acts on them."
+    )
+    if scene_turns >= SCENE_NUDGE_AFTER_TURNS:
+        text += "\nThis scene has gone on for a while. In this reply, move the story forward with a new development."
     return text
 
 
@@ -84,8 +82,7 @@ def build_messages(
     player: str,
     language: str,
     nsfw: bool,
-    beat_index: int,
-    beat_turns: int,
+    scene_turns: int,
     summary: str,
     facts: list[str],
     history: list[tuple[str, str]],
@@ -97,7 +94,7 @@ def build_messages(
     fixed = [
         system_rules(char, player, language, nsfw),
         card_block(view, player),
-        beat_block(view, beat_index, beat_turns),
+        story_block(char, player, scene_turns),
         memory_block(summary, facts),
     ]
     fixed_text = "\n\n".join(p for p in fixed if p)

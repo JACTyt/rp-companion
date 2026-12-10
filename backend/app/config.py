@@ -12,6 +12,10 @@ class Config(BaseSettings):
 
     data_dir: Path = REPO_ROOT / "data"
     scenarios_dir: Path = REPO_ROOT / "scenarios"
+    # Personal cards that must not be published (e.g. fan fiction with canon characters). Git-ignored.
+    local_scenarios_dir: Path = REPO_ROOT / "scenarios-local"
+    # Optional user music: music/<mood>/*.mp3|ogg|... replaces the built-in generated track for that mood.
+    music_dir: Path = REPO_ROOT / "music"
     workflows_dir: Path = REPO_ROOT / "workflows"
 
     llm_base_url: str = "http://localhost:11434/v1"

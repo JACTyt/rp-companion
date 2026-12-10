@@ -20,6 +20,13 @@ models/
 .env.*
 !.env.example
 
+# User music (only the README is tracked)
+music/*
+!music/README.md
+
+# Private cards (fan fiction with canon characters) and their portraits
+scenarios-local/
+
 # Design document (kept local)
 AI RP Companion*.md
 

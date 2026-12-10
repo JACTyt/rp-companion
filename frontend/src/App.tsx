@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
-import { NavLink, Route, Routes } from "react-router-dom";
+import { NavLink, Route, Routes, useLocation } from "react-router-dom";
 import { api, type Health, type Lang, type Settings } from "./api";
 import { AppContext } from "./app-context";
-import { I18nProvider, LANGUAGE_NAMES, translate } from "./i18n";
+import { Sidebar } from "./components/Sidebar";
+import { I18nProvider, translate, type T } from "./i18n";
 import { ChatPage } from "./pages/ChatPage";
 import { LibraryPage } from "./pages/LibraryPage";
 import { ScenarioPage } from "./pages/ScenarioPage";
@@ -25,6 +26,8 @@ export function App() {
   const [settings, setSettingsState] = useState<Settings | null>(null);
   const [health, setHealth] = useState<Health | null>(null);
   const [lang, setLangState] = useState<Lang>(initialLang);
+  const [navOpen, setNavOpen] = useState(false);
+  const location = useLocation();
 
   const applyLang = useCallback((l: Lang) => {
     setLangState(l);
@@ -52,6 +55,8 @@ export function App() {
     return () => clearInterval(timer);
   }, [setSettings]);
 
+  useEffect(() => setNavOpen(false), [location.pathname]);
+
   const setLang = async (l: Lang) => {
     applyLang(l);
     try {
@@ -61,47 +66,39 @@ export function App() {
     }
   };
 
-  const t = (k: Parameters<typeof translate>[1], v?: Record<string, string | number>) => translate(lang, k, v);
+  const t: T = (k, v) => translate(lang, k, v);
+  const inChat = location.pathname.startsWith("/play/");
 
   return (
     <I18nProvider lang={lang} setLang={setLang}>
       <AppContext.Provider value={{ settings, setSettings, health }}>
-        <div className="app">
-          <header className="topbar">
-            <NavLink to="/" className="brand">
-              <img src="/favicon.svg" alt="" width={28} height={28} />
-              <span>RP Companion</span>
-            </NavLink>
-            <nav className="topnav">
-              <NavLink to="/" end>
-                {t("nav.library")}
-              </NavLink>
-              <NavLink to="/settings">{t("nav.settings")}</NavLink>
-              <select className="lang-select" value={lang} onChange={(e) => setLang(e.target.value as Lang)} aria-label="Language">
-                {(Object.keys(LANGUAGE_NAMES) as Lang[]).map((l) => (
-                  <option key={l} value={l}>
-                    {LANGUAGE_NAMES[l]}
-                  </option>
-                ))}
-              </select>
-            </nav>
-          </header>
-          <HealthBanner health={health} t={t} />
-          <main className="main">
-            <Routes>
-              <Route path="/" element={<LibraryPage />} />
-              <Route path="/scenario/:id" element={<ScenarioPage />} />
-              <Route path="/play/:sessionId" element={<ChatPage />} />
-              <Route path="/settings" element={<SettingsPage />} />
-            </Routes>
-          </main>
+        <div className={`shell ${inChat ? "in-chat" : ""}`}>
+          <Sidebar open={navOpen} onNavigate={() => setNavOpen(false)} />
+          {navOpen && <div className="scrim" onClick={() => setNavOpen(false)} aria-hidden />}
+          <div className="shell-main">
+            <header className="mobile-bar">
+              <button className="icon-btn" onClick={() => setNavOpen(true)} aria-label={t("nav.menu")}>
+                <svg viewBox="0 0 24 24" aria-hidden><path d="M3 6h18M3 12h18M3 18h18" /></svg>
+              </button>
+              <NavLink to="/" className="brand">RP Companion</NavLink>
+            </header>
+            <HealthBanner health={health} t={t} />
+            <main className="main">
+              <Routes>
+                <Route path="/" element={<LibraryPage />} />
+                <Route path="/scenario/:id" element={<ScenarioPage />} />
+                <Route path="/play/:sessionId" element={<ChatPage onOpenNav={() => setNavOpen(true)} />} />
+                <Route path="/settings" element={<SettingsPage />} />
+              </Routes>
+            </main>
+          </div>
         </div>
       </AppContext.Provider>
     </I18nProvider>
   );
 }
 
-function HealthBanner({ health, t }: { health: Health | null; t: (k: Parameters<typeof translate>[1], v?: Record<string, string | number>) => string }) {
+function HealthBanner({ health, t }: { health: Health | null; t: T }) {
   if (!health) return null;
   const notes: string[] = [];
   if (!health.llm.ok) notes.push(t("health.llmDown"));

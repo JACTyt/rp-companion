@@ -26,7 +26,22 @@ def init_engine(url: str | None = None) -> SAEngine:
     from . import models  # noqa: F401  ensure tables are registered
 
     SQLModel.metadata.create_all(engine)
+    _add_missing_columns(engine)
     return engine
+
+
+def _add_missing_columns(eng: SAEngine) -> None:
+    """create_all() never alters existing tables. Add new scalar columns with their defaults so old saves keep working."""
+    with eng.begin() as conn:
+        for table in SQLModel.metadata.sorted_tables:
+            existing = {row[1] for row in conn.exec_driver_sql(f'PRAGMA table_info("{table.name}")')}
+            for col in table.columns:
+                if col.name in existing:
+                    continue
+                default = col.default.arg if col.default is not None and not callable(col.default.arg) else None
+                literal = "NULL" if default is None else repr(default) if isinstance(default, str) else str(int(default) if isinstance(default, bool) else default)
+                ddl = f'ALTER TABLE "{table.name}" ADD COLUMN "{col.name}" {col.type.compile(eng.dialect)} DEFAULT {literal}'
+                conn.exec_driver_sql(ddl)
 
 
 def new_session() -> Session:

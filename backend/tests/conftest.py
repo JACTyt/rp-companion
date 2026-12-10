@@ -1,5 +1,6 @@
 import io
 import json
+import shutil
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 from typing import Any
@@ -17,7 +18,8 @@ from app.main import create_app
 class FakeLLM:
     def __init__(self) -> None:
         self.reply = "*Mira glances up.* Fine. Sit down."
-        self.beat_done = False
+        self.new_scene = False
+        self.mood = "romantic"
         self.calls: list[list[dict[str, str]]] = []
 
     async def stream_chat(self, model: str, messages: list[dict[str, str]], **_: Any) -> AsyncIterator[str]:
@@ -29,7 +31,9 @@ class FakeLLM:
         self.calls.append(messages)
         system = messages[0]["content"]
         if "story analyst" in system:
-            return json.dumps({"beat_done": self.beat_done, "scene": "at the counter, smiling"})
+            return json.dumps({"new_scene": self.new_scene, "mood": self.mood, "scene": "at the counter, smiling"})
+        if "editor for a roleplay" in system:
+            return '"*sits down at the counter* Could I get a coffee, please?"'
         if "memory" in system:
             return '```json\n{"summary": "They met in the rain.", "new_facts": ["Mira owns the cafe"]}\n```'
         return "cafe interior, night, rain, warm light"
@@ -72,6 +76,13 @@ def fake_comfy() -> FakeComfy:
 @pytest.fixture
 def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_llm: FakeLLM, fake_comfy: FakeComfy) -> Iterator[TestClient]:
     monkeypatch.setattr(config, "data_dir", tmp_path)
+    monkeypatch.setattr(config, "local_scenarios_dir", tmp_path / "local")  # never load the developer's private cards
+    # Cards only, without the shipped portraits, so tests exercise portrait generation.
+    scenarios = tmp_path / "scenarios"
+    scenarios.mkdir()
+    for card in config.scenarios_dir.glob("*.json"):
+        shutil.copyfile(card, scenarios / card.name)
+    monkeypatch.setattr(config, "scenarios_dir", scenarios)
     dbmod.init_engine(f"sqlite:///{tmp_path / 'test.db'}")
     app = create_app()
     app.state.llm = fake_llm

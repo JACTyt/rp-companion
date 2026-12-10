@@ -1,7 +1,8 @@
 """Character Card V2 parsing, validation and localization.
 
 Our own fields live in data.extensions.rp_companion, so any SillyTavern/Chub card imports as a scenario
-without beats, and our cards stay readable by other apps.
+and our cards stay readable by other apps. A card only sets up the story (background, opening situation,
+character behaviour); everything after the first message is improvised.
 """
 
 import base64
@@ -98,7 +99,6 @@ def _all_text(card: dict[str, Any]) -> str:
     parts = [data.get(f, "") for f in TEXT_FIELDS]
     parts.append(json.dumps(ext.get("translations") or {}, ensure_ascii=False))
     parts.append(json.dumps(ext.get("player_role") or {}, ensure_ascii=False))
-    parts.append(json.dumps(ext.get("beats") or [], ensure_ascii=False))
     parts.append(str((ext.get("appearance") or {}).get("tags", "")))
     return "\n".join(parts)
 
@@ -136,16 +136,10 @@ def validate_card(
     appearance.setdefault("lora", None)
     ext["appearance"] = appearance
 
-    beats = []
-    for i, b in enumerate(ext.get("beats") or []):
-        if isinstance(b, dict) and b.get("goal"):
-            beats.append({
-                "id": str(b.get("id") or f"beat{i + 1}"),
-                "goal": str(b["goal"]),
-                "exit": str(b.get("exit") or ""),
-                "image": str(b.get("image") or ""),
-            })
-    ext["beats"] = beats
+    ext.pop("beats", None)  # scripted chapters were dropped: stories are free play from the first message
+    for tr in (ext.get("translations") or {}).values():
+        if isinstance(tr, dict):
+            tr.pop("beats", None)
     role = ext.get("player_role") if isinstance(ext.get("player_role"), dict) else {}
     ext["player_role"] = {"default_name": str(role.get("default_name") or "Traveler"), "summary": str(role.get("summary") or "")}
     return card
@@ -170,13 +164,6 @@ def localize(card: dict[str, Any], lang: str) -> dict[str, Any]:
 
     role = dict(ext.get("player_role") or {})
     role.update({k: v for k, v in (tr.get("player_role") or {}).items() if v})
-    tr_beats = tr.get("beats") or []
-    beats = []
-    for i, b in enumerate(ext.get("beats") or []):
-        tb = tr_beats[i] if i < len(tr_beats) and isinstance(tr_beats[i], dict) else {}
-        beats.append({**b, "goal": tb.get("goal") or b["goal"], "exit": tb.get("exit") or b.get("exit", "")})
-        # image hints stay in English: they feed the image model
-
     return {
         "name": pick("name", data["name"]),
         "description": pick("description", data["description"]),
@@ -187,7 +174,6 @@ def localize(card: dict[str, Any], lang: str) -> dict[str, Any]:
         "tagline": pick("tagline", ext.get("tagline") or ""),
         "tags": data.get("tags") or [],
         "player_role": role,
-        "beats": beats,
         "appearance": ext.get("appearance") or {},
         "age": ext.get("age"),
         "content_rating": ext.get("content_rating", "sfw"),

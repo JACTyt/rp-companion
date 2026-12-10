@@ -324,7 +324,7 @@ class ImageService:
         }
         if use_ref:
             assert ref is not None and ref.filename
-            values["REFERENCE"] = await self.comfy.upload_image(config.images_dir / ref.filename, f"rpc_ref_{ref.id}.png")
+            values["REFERENCE"] = await self.comfy.upload_image(config.images_dir / ref.filename, f"rpc_ref_{ref.id}{Path(ref.filename).suffix}")
         wf = fill_workflow(load_workflow("scene_ipadapter" if use_ref else "portrait"), values)
         lora = view["appearance"].get("lora")
         if lora:

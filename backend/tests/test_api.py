@@ -42,43 +42,86 @@ def test_full_turn_flow(client: TestClient, fake_llm: FakeLLM, fake_comfy: FakeC
     assert client.get(imgs[0]["url"]).status_code == 200
     assert client.get("/api/scenarios/mira").json()["portrait_url"]
 
+    assert game["mood"] == "romantic"  # guessed from the card's genres before any analysis
+
     fake_llm.reply = "*Mira slides a cup over.* On the house.\n\nAlex: wow thanks"
-    fake_llm.beat_done = True
+    fake_llm.new_scene = True
+    fake_llm.mood = "sad"
     r = client.post(f"/api/sessions/{game['id']}/messages", json={"content": "Can I get a coffee?"})
     events = sse_events(r.text)
     kinds = [e for e, _ in events]
     assert kinds[0] == "user" and "token" in kinds and kinds[-1] == "end"
     done = next(d for e, d in events if e == "done")
     assert done["content"] == "*Mira slides a cup over.* On the house."
-    beat = next(d for e, d in events if e == "beat")
-    assert beat == {"advanced": True, "beat_index": 1, "total": 4}
-    assert "image" not in kinds  # throttled: fewer than 5 turns since the start image
+    assert next(d for e, d in events if e == "mood") == {"mood": "sad"}
+    assert "image" not in kinds  # new scene, but throttled: fewer than 5 turns since the start image
 
     state = client.get(f"/api/sessions/{game['id']}").json()
-    assert state["beat_index"] == 1 and len(state["messages"]) == 3
+    assert state["mood"] == "sad" and len(state["messages"]) == 3
+    assert "beat_index" not in state
 
-    # regenerate replaces the last reply without advancing beats again
+    # the same mood again is not re-sent; an unknown mood keeps the current one
+    fake_llm.mood = "disco"
+    events = sse_events(client.post(f"/api/sessions/{game['id']}/messages", json={"content": "Thanks."}).text)
+    assert "mood" not in [e for e, _ in events]
+
+    # regenerate replaces the last reply
     fake_llm.reply = "*She shrugs.* Free, this once."
     events = sse_events(client.post(f"/api/sessions/{game['id']}/regenerate").text)
     assert next(d for e, d in events if e == "done")["content"] == "*She shrugs.* Free, this once."
     state = client.get(f"/api/sessions/{game['id']}").json()
-    assert len(state["messages"]) == 3 and state["beat_index"] == 1
+    assert len(state["messages"]) == 5
 
-    # deleting from the player's message rolls the beat back
     user_msg = state["messages"][1]
     assert client.delete(f"/api/messages/{user_msg['id']}").status_code == 204
     state = client.get(f"/api/sessions/{game['id']}").json()
-    assert len(state["messages"]) == 1 and state["beat_index"] == 0
+    assert len(state["messages"]) == 1
 
 
-def test_auto_image_on_beat_after_enough_turns(client: TestClient, fake_llm: FakeLLM) -> None:
+def test_auto_image_on_new_scene_after_enough_turns(client: TestClient, fake_llm: FakeLLM) -> None:
     game = start(client)
     wait_images_done(client, game["id"])
     for _ in range(4):
         client.post(f"/api/sessions/{game['id']}/messages", json={"content": "..."})
-    fake_llm.beat_done = True
+    events = sse_events(client.post(f"/api/sessions/{game['id']}/messages", json={"content": "?"}).text)
+    assert not any(e == "image" for e, _ in events)  # enough turns, but the scene did not change
+    fake_llm.new_scene = True
     events = sse_events(client.post(f"/api/sessions/{game['id']}/messages", json={"content": "!"}).text)
     assert any(e == "image" for e, _ in events)
+
+
+def test_auto_image_every_eight_turns_without_scene_change(client: TestClient) -> None:
+    game = start(client)
+    wait_images_done(client, game["id"])
+    kinds = []
+    for _ in range(8):
+        events = sse_events(client.post(f"/api/sessions/{game['id']}/messages", json={"content": "..."}).text)
+        kinds.append(any(e == "image" for e, _ in events))
+    assert kinds == [False] * 7 + [True]
+
+
+def test_improve_text(client: TestClient, fake_llm: FakeLLM) -> None:
+    game = start(client)
+    r = client.post(f"/api/sessions/{game['id']}/improve", json={"text": "i sit down and ask for cofee"})
+    assert r.status_code == 200 and r.json()["text"] == "*sits down at the counter* Could I get a coffee, please?"
+    editor = fake_llm.calls[-1]
+    assert "Alex" in editor[0]["content"] and "i sit down and ask for cofee" in editor[1]["content"]
+    assert len(client.get(f"/api/sessions/{game['id']}").json()["messages"]) == 1  # nothing saved
+
+
+def test_music_library_lists_user_tracks(client: TestClient, tmp_path, monkeypatch) -> None:  # noqa: ANN001
+    from app.config import config
+
+    monkeypatch.setattr(config, "music_dir", tmp_path / "music")
+    (tmp_path / "music" / "tense").mkdir(parents=True)
+    (tmp_path / "music" / "tense" / "chase.ogg").write_bytes(b"OggS")
+    (tmp_path / "music" / "tense" / "notes.txt").write_text("x")
+    lib = client.get("/api/music").json()
+    assert "eerie" in lib["moods"] and lib["tracks"]["tense"] == ["/api/music/tense/chase.ogg"] and lib["tracks"]["calm"] == []
+    assert client.get("/api/music/tense/chase.ogg").status_code == 200
+    assert client.get("/api/music/tense/notes.txt").status_code == 404
+    assert client.get("/api/music/tense/..%2F..%2Fsecret.ogg").status_code == 404
+    assert client.get("/api/music/disco/chase.ogg").status_code == 404
 
 
 def test_memory_edit_and_auto_summary(client: TestClient, fake_llm: FakeLLM, monkeypatch) -> None:  # noqa: ANN001
@@ -140,3 +183,51 @@ def test_import_flow(client: TestClient) -> None:
 def test_health(client: TestClient) -> None:
     h = client.get("/api/health").json()
     assert h["llm"]["ok"] and h["llm"]["model_available"] and h["comfyui"]["ok"]
+
+
+def test_local_scenario_with_shipped_portrait(client: TestClient, fake_comfy: FakeComfy, tmp_path) -> None:
+    import shutil
+    from pathlib import Path
+
+    from PIL import Image as PILImage
+
+    from app.config import config
+    from app.main import load_bundled_scenarios
+
+    local = Path(config.local_scenarios_dir)
+    local.mkdir(parents=True)
+    card = json.loads((Path(config.scenarios_dir) / "mira.json").read_text(encoding="utf-8"))
+    card["data"]["name"] = "Local Mira"
+    (local / "local-mira.json").write_text(json.dumps(card), encoding="utf-8")
+    PILImage.new("RGB", (8, 8), "red").save(local / "local-mira.png")
+    load_bundled_scenarios()
+    load_bundled_scenarios()  # idempotent: no second portrait row
+
+    sc = client.get("/api/scenarios/local-mira").json()
+    assert sc["name"] == "Local Mira" and sc["bundled"] and sc["portrait_url"]
+    gallery = client.get("/api/scenarios/local-mira/gallery").json()
+    assert len(gallery) == 1 and gallery[0]["is_reference"] and gallery[0]["kind"] == "portrait"
+
+    # a shipped portrait is the IP-Adapter reference: starting a game only renders the opening scene
+    r = client.post("/api/sessions", json={"scenario_id": "local-mira", "player_name": "Alex"})
+    imgs = wait_images_done(client, r.json()["id"])
+    assert [i["kind"] for i in imgs] == ["scene"]
+    assert len(fake_comfy.workflows) == 1
+    assert any(n.get("class_type") == "IPAdapter" for n in fake_comfy.workflows[0].values())
+    shutil.rmtree(local)
+
+
+def test_gallery_reference_and_recent_sessions(client: TestClient) -> None:
+    game = start(client)
+    wait_images_done(client, game["id"])
+    gallery = client.get("/api/scenarios/mira/gallery").json()
+    assert {i["kind"] for i in gallery} == {"portrait", "scene"}
+    scene = next(i for i in gallery if i["kind"] == "scene")
+    assert not scene["is_reference"]
+    r = client.post(f"/api/scenarios/mira/reference/{scene['id']}")
+    assert r.status_code == 200 and r.json()["portrait_url"].endswith(f"/{scene['id']}/file")
+    assert client.post("/api/scenarios/voss/reference/" + str(scene["id"])).status_code == 400
+
+    recent = client.get("/api/sessions").json()
+    assert recent[0]["id"] == game["id"] and recent[0]["character_name"] == "Mira"
+    assert recent[0]["last_message"] and recent[0]["mood"] == "romantic"

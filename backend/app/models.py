@@ -24,8 +24,10 @@ class GameSession(SQLModel, table=True):
     scenario_id: str = Field(foreign_key="scenario.id", index=True, ondelete="CASCADE")
     player_name: str
     language: str = "en"
-    beat_index: int = 0
-    beat_turns: int = 0
+    beat_index: int = 0  # unused since stories became free play; kept so old databases still load
+    beat_turns: int = 0  # unused, see beat_index
+    scene_turns: int = 0  # turns since the analyst last reported a new scene
+    mood: str = "calm"  # current music mood, see engine.MOODS
     turns_since_image: int = 0
     summary: str = ""
     facts: list[str] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))

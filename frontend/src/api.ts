@@ -1,5 +1,13 @@
 export type Lang = "en" | "uk" | "ru";
 
+export const MOODS = ["calm", "romantic", "cheerful", "tense", "action", "sad", "mysterious", "eerie", "epic"] as const;
+export type Mood = (typeof MOODS)[number];
+
+export interface MusicLibrary {
+  moods: Mood[];
+  tracks: Record<Mood, string[]>;
+}
+
 export interface ScenarioSummary {
   id: string;
   name: string;
@@ -7,7 +15,6 @@ export interface ScenarioSummary {
   tags: string[];
   content_rating: "sfw" | "nsfw";
   age: number;
-  beats_total: number;
   bundled: boolean;
   portrait_url: string | null;
   portrait_pending: boolean;
@@ -20,9 +27,22 @@ export interface SessionSummary {
   id: number;
   player_name: string;
   language: Lang;
-  beat_index: number;
+  mood: Mood;
   messages: number;
   updated_at: string;
+}
+
+export interface RecentSession extends SessionSummary {
+  scenario_id: string;
+  character_name: string;
+  portrait_url: string | null;
+  last_message: string;
+  last_role: "user" | "assistant" | null;
+}
+
+export interface GalleryImage extends SceneImage {
+  is_reference: boolean;
+  created_at: string;
 }
 
 export interface ScenarioDetail extends ScenarioSummary {
@@ -30,7 +50,7 @@ export interface ScenarioDetail extends ScenarioSummary {
   personality: string;
   scenario: string;
   player_role: { default_name: string; summary: string };
-  beats: { goal: string }[];
+  first_mes: string;
   sessions: SessionSummary[];
 }
 
@@ -38,7 +58,6 @@ export interface Message {
   id: number;
   role: "user" | "assistant";
   content: string;
-  beat_index: number;
   created_at: string;
 }
 
@@ -66,9 +85,7 @@ export interface GameState {
   player_name: string;
   language: Lang;
   character: { name: string; portrait_url: string | null };
-  beat_index: number;
-  beats_total: number;
-  beat_goal: string | null;
+  mood: Mood;
   messages: Message[];
   images: SceneImage[];
   memory: Memory;
@@ -136,6 +153,10 @@ export const api = {
   },
   deleteScenario: (id: string) => request<void>(`/scenarios/${encodeURIComponent(id)}`, { method: "DELETE" }),
   regeneratePortrait: (id: string) => request<SceneImage>(`/scenarios/${encodeURIComponent(id)}/portrait`, { method: "POST" }),
+  gallery: (id: string) => request<GalleryImage[]>(`/scenarios/${encodeURIComponent(id)}/gallery`),
+  setReference: (id: string, imageId: number) =>
+    request<ScenarioSummary>(`/scenarios/${encodeURIComponent(id)}/reference/${imageId}`, { method: "POST" }),
+  recentSessions: () => request<RecentSession[]>("/sessions"),
 
   startSession: (scenario_id: string, player_name: string, language: Lang) =>
     request<GameState>("/sessions", json("POST", { scenario_id, player_name, language })),
@@ -145,6 +166,8 @@ export const api = {
   deleteFrom: (id: number) => request<void>(`/messages/${id}`, { method: "DELETE" }),
   saveMemory: (id: number, memory: Memory) => request<Memory>(`/sessions/${id}/memory`, json("PUT", memory)),
   summarize: (id: number) => request<Memory>(`/sessions/${id}/memory/summarize`, { method: "POST" }),
+  improve: (id: number, text: string) => request<{ text: string }>(`/sessions/${id}/improve`, json("POST", { text })),
+  music: () => request<MusicLibrary>("/music"),
 
   requestScene: (sessionId: number, prompt?: string) => request<SceneImage>(`/sessions/${sessionId}/images`, json("POST", { prompt })),
   image: (id: number) => request<SceneImage>(`/images/${id}`),
@@ -160,7 +183,7 @@ export type TurnEvent =
   | { event: "user"; data: Message }
   | { event: "token"; data: { text: string } }
   | { event: "done"; data: Message }
-  | { event: "beat"; data: { advanced: boolean; beat_index: number; total: number } }
+  | { event: "mood"; data: { mood: Mood } }
   | { event: "image"; data: SceneImage }
   | { event: "error"; data: { detail: string } }
   | { event: "end"; data: Record<string, never> };

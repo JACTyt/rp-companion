@@ -1,4 +1,4 @@
-"""RP engine: one turn = build prompt → stream reply → check beat → maybe queue a scene image → maybe summarize."""
+"""RP engine: one turn = build prompt → stream reply → analyze scene and mood → maybe queue a scene image → maybe summarize."""
 
 import asyncio
 import logging
@@ -18,16 +18,31 @@ from .settings_store import get_settings
 
 log = logging.getLogger(__name__)
 
-MIN_TURNS_BETWEEN_AUTO_IMAGES = 5
+MIN_TURNS_BETWEEN_AUTO_IMAGES = 3  # a new scene gets a picture once this many turns passed since the last one
+MAX_TURNS_WITHOUT_IMAGE = 8  # long scenes still get a picture this often
 SUMMARY_EVERY = 20  # summarize once this many messages sit outside the recent window
 KEEP_RECENT = 12  # messages never folded into the summary
 MAX_FACTS = 40
 
+# Music moods. The frontend has a generated track for each and plays music/<mood>/* when present.
+MOODS = ("calm", "romantic", "cheerful", "tense", "action", "sad", "mysterious", "eerie", "epic")
+_TAG_MOODS = (
+    ("horror", "eerie"), ("supernatural", "mysterious"), ("mystery", "mysterious"), ("thriller", "tense"),
+    ("cyberpunk", "tense"), ("action", "action"), ("mecha", "epic"), ("xianxia", "epic"), ("dark fantasy", "mysterious"),
+    ("romance", "romantic"), ("comedy", "cheerful"), ("romcom", "cheerful"), ("slice-of-life", "calm"),
+)
+
 Event = tuple[str, dict[str, Any]]
 
 
+def initial_mood(tags: list[str]) -> str:
+    """Opening music before the first analysis, guessed from the card's genres."""
+    lowered = {t.lower() for t in tags}
+    return next((mood for tag, mood in _TAG_MOODS if tag in lowered), "calm")
+
+
 def message_view(m: Message) -> dict[str, Any]:
-    return {"id": m.id, "role": m.role, "content": m.content, "beat_index": m.beat_index, "created_at": m.created_at.isoformat()}
+    return {"id": m.id, "role": m.role, "content": m.content, "created_at": m.created_at.isoformat()}
 
 
 def image_view(img: Image) -> dict[str, Any]:
@@ -35,6 +50,7 @@ def image_view(img: Image) -> dict[str, Any]:
         "id": img.id, "kind": img.kind, "status": img.status, "error": img.error, "prompt": img.prompt,
         "negative": img.negative, "blurred": img.blurred, "after_message_id": img.after_message_id,
         "session_id": img.session_id, "url": f"/api/images/{img.id}/file" if img.status == "done" else None,
+        "created_at": img.created_at.isoformat(),
     }
 
 
@@ -74,7 +90,7 @@ class Engine:
     def start_session(self, db: Session, scenario: Scenario, player_name: str, language: str) -> GameSession:
         settings = get_settings(db)
         view = localize(scenario.card, language)
-        game = GameSession(scenario_id=scenario.id, player_name=player_name, language=language)
+        game = GameSession(scenario_id=scenario.id, player_name=player_name, language=language, mood=initial_mood(view["tags"]))
         db.add(game)
         db.commit()
         db.refresh(game)
@@ -91,8 +107,7 @@ class Engine:
         if scenario.reference_image_id is None and not portrait_pending(db, scenario.id):
             self.images.enqueue(create_image(db, scenario, None, kind="portrait").id)  # type: ignore[arg-type]
         if game is not None:
-            beats = view["beats"]
-            hint = beats[0]["image"] if beats and beats[0].get("image") else view["scenario"][:300]
+            hint = apply_macros(view["scenario"], view["name"], game.player_name)[:400]
             self.images.enqueue(create_image(db, scenario, game, kind="scene", hint=hint, after_message_id=after_id).id)  # type: ignore[arg-type]
 
     # ----- turns -----
@@ -123,7 +138,7 @@ class Engine:
                 db.delete(last)
                 db.commit()
             if user_text:
-                um = Message(session_id=session_id, role="user", content=user_text.strip(), beat_index=game.beat_index)
+                um = Message(session_id=session_id, role="user", content=user_text.strip())
                 db.add(um)
                 db.commit()
                 db.refresh(um)
@@ -134,7 +149,7 @@ class Engine:
             ).all()]
             messages = build_messages(
                 view, player=game.player_name, language=game.language, nsfw=settings["nsfw"],
-                beat_index=game.beat_index, beat_turns=game.beat_turns, summary=game.summary, facts=game.facts,
+                scene_turns=game.scene_turns, summary=game.summary, facts=game.facts,
                 history=history, context_tokens=int(settings["context_tokens"]), max_reply_tokens=config.max_reply_tokens,
             )
 
@@ -158,7 +173,7 @@ class Engine:
         with dbmod.new_session() as db:
             game = db.get(GameSession, session_id)
             assert game is not None
-            am = Message(session_id=session_id, role="assistant", content=reply, beat_index=game.beat_index)
+            am = Message(session_id=session_id, role="assistant", content=reply)
             db.add(am)
             game.updated_at = now()
             db.add(game)
@@ -170,9 +185,7 @@ class Engine:
             return
 
         history.append(("assistant", reply))
-        beat_event, image_hint = await self._advance_beat(session_id, view, history, game.player_name)
-        if beat_event:
-            yield "beat", beat_event
+        analysis = await self._analyze_scene(settings["llm_model"], view, history, game.player_name, game.mood)
 
         with dbmod.new_session() as db:
             game = db.get(GameSession, session_id)
@@ -180,16 +193,18 @@ class Engine:
             if game is None or scenario is None:
                 return
             game.turns_since_image += 1
-            if beat_event and beat_event["advanced"]:
-                am_row = db.get(Message, am.id)
-                if am_row:
-                    am_row.beat_index = game.beat_index
-                    db.add(am_row)
-                if settings["auto_images"] and game.turns_since_image >= MIN_TURNS_BETWEEN_AUTO_IMAGES:
-                    img = create_image(db, scenario, game, kind="scene", hint=image_hint, after_message_id=am.id)
-                    game.turns_since_image = 0
-                    self.images.enqueue(img.id)  # type: ignore[arg-type]
-                    yield "image", image_view(img)
+            game.scene_turns = 0 if analysis["new_scene"] else game.scene_turns + 1
+            if analysis["mood"] != game.mood:
+                game.mood = analysis["mood"]
+                yield "mood", {"mood": game.mood}
+            due = game.turns_since_image >= MAX_TURNS_WITHOUT_IMAGE or (
+                analysis["new_scene"] and game.turns_since_image >= MIN_TURNS_BETWEEN_AUTO_IMAGES
+            )
+            if settings["auto_images"] and due:
+                img = create_image(db, scenario, game, kind="scene", hint=analysis["scene"], after_message_id=am.id)
+                game.turns_since_image = 0
+                self.images.enqueue(img.id)  # type: ignore[arg-type]
+                yield "image", image_view(img)
             db.add(game)
             db.commit()
             needs_summary = self._needs_summary(db, game)
@@ -199,54 +214,68 @@ class Engine:
             self._bg.add(task)
             task.add_done_callback(self._bg.discard)
 
-    async def _advance_beat(
-        self, session_id: int, view: dict[str, Any], history: list[tuple[str, str]], player: str
-    ) -> tuple[dict[str, Any] | None, str]:
-        beats = view["beats"]
-        with dbmod.new_session() as db:
-            game = db.get(GameSession, session_id)
-            assert game is not None
-            game.beat_turns += 1
-            db.add(game)
-            db.commit()
-            beat_index = game.beat_index
-        if not beats or beat_index >= len(beats):
-            return None, ""
-
-        beat = beats[beat_index]
+    async def _analyze_scene(
+        self, model: str, view: dict[str, Any], history: list[tuple[str, str]], player: str, current_mood: str
+    ) -> dict[str, Any]:
+        """One small JSON call per turn: did the scene change (new place, time skip, turning point), and what music fits now."""
         transcript = format_transcript(history[-6:], view["name"], player)
         messages = [
             {"role": "system", "content": "You are a story analyst. Reply with a single JSON object only."},
             {"role": "user", "content": (
-                f"Story beat goal: {beat['goal']}\n"
-                f"The beat is complete when: {beat['exit'] or beat['goal']}\n\n"
                 f"Recent roleplay:\n{transcript}\n\n"
-                'Return {"beat_done": true or false, "scene": "<one English sentence describing what '
-                f"{view['name']} looks like and does right now: place, lighting, clothing, pose, emotion>\"}}"
+                f"Current background music mood: {current_mood}.\n"
+                "Return {"
+                '"new_scene": true if the LAST reply moved to a new place or time, or reached a dramatic turning point, otherwise false, '
+                f'"mood": one of {", ".join(MOODS)} (the music that fits the last reply; keep the current mood unless the atmosphere clearly changed), '
+                f'"scene": "<one English sentence describing what {view["name"]} looks like and does right now: place, lighting, clothing, pose, emotion>"'
+                "}"
             )},
         ]
-        with dbmod.new_session() as db:
-            settings_model = get_settings(db)["llm_model"]
+        fallback = {"new_scene": False, "mood": current_mood, "scene": ""}
         try:
-            result = parse_json_object(await self.llm.complete(settings_model, messages, max_tokens=200, json_mode=True))
+            result = parse_json_object(await self.llm.complete(model, messages, max_tokens=200, json_mode=True))
         except LLMError as e:
-            log.warning("Beat check failed: %s", e)
-            return None, ""
+            log.warning("Scene analysis failed: %s", e)
+            return fallback
+        mood = str(result.get("mood") or "").strip().lower()
+        return {
+            "new_scene": result.get("new_scene") is True or str(result.get("new_scene")).lower() == "true",
+            "mood": mood if mood in MOODS else current_mood,
+            "scene": str(result.get("scene") or ""),
+        }
 
-        done = result.get("beat_done") is True or str(result.get("beat_done")).lower() == "true"
-        scene = str(result.get("scene") or "")
+    async def improve_text(self, session_id: int, text: str) -> str:
+        """Polish the player's draft: same meaning and voice, better prose, actions in *asterisks*, story language."""
         with dbmod.new_session() as db:
             game = db.get(GameSession, session_id)
-            assert game is not None
-            if done:
-                game.beat_index = beat_index + 1
-                game.beat_turns = 0
-                db.add(game)
-                db.commit()
-            new_index = game.beat_index
-        next_hint = beats[new_index]["image"] if new_index < len(beats) else ""
-        hint = ", ".join(h for h in (next_hint, scene) if h)
-        return {"advanced": done, "beat_index": new_index, "total": len(beats)}, hint
+            if game is None:
+                raise LLMError("Session not found.")
+            scenario = db.get(Scenario, game.scenario_id)
+            assert scenario is not None
+            model = get_settings(db)["llm_model"]
+            view = localize(scenario.card, game.language)
+            last = db.exec(
+                select(Message).where(Message.session_id == session_id, Message.role == "assistant").order_by(col(Message.id).desc())
+            ).first()
+        lang = LANGUAGES.get(game.language, "English")
+        player = game.player_name
+        context = f'{view["name"]} just said or did:\n{last.content}\n\n' if last else ""
+        messages = [
+            {"role": "system", "content": (
+                f"You are an editor for a roleplay. You rewrite the next message of the player, {player}, who is talking "
+                f"with {view['name']}. Keep the same meaning, intent and point of view, and keep it as {player}'s own words. "
+                "Keep the grammatical person of the draft: if it says 'I', the rewrite says 'I' too; never switch to "
+                f"'{player} does…' or 'you'. "
+                "Fix spelling and grammar, make it more vivid and natural, put actions and descriptions between asterisks "
+                "like *smiles*, and keep speech as plain text. At most twice as long as the original. "
+                f"Never add {view['name']}'s reaction, never continue the story past the player's message. "
+                f"Write in {lang}. Reply with the rewritten message only, no quotes or comments."
+            )},
+            {"role": "user", "content": f"{context}{player}'s draft:\n{text}"},
+        ]
+        out = await self.llm.complete(model, messages, max_tokens=300, temperature=0.6)
+        out = clean_reply(out, player, view["name"]).strip().strip('"«»“”').strip()
+        return out or text
 
     # ----- memory -----
 
@@ -312,7 +341,7 @@ class Engine:
     # ----- editing -----
 
     def truncate_from(self, db: Session, message: Message) -> None:
-        """Delete a message and everything after it; roll beat state back to the last remaining message."""
+        """Delete a message and everything after it."""
         game = db.get(GameSession, message.session_id)
         assert game is not None and message.id is not None
         later = db.exec(select(Message).where(Message.session_id == game.id, Message.id >= message.id)).all()  # type: ignore[operator]
@@ -321,11 +350,7 @@ class Engine:
             db.delete(img)
         for m in later:
             db.delete(m)
-        prev = db.exec(
-            select(Message).where(Message.session_id == game.id, Message.id < message.id).order_by(col(Message.id).desc())  # type: ignore[operator]
-        ).first()
-        game.beat_index = prev.beat_index if prev else 0
-        game.beat_turns = 0
+        game.scene_turns = 0
         if game.summarized_upto >= message.id:
             game.summary, game.summarized_upto = "", 0
         game.updated_at = now()

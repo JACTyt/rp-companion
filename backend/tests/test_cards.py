@@ -89,14 +89,30 @@ def test_bundled_scenarios_are_valid_in_all_languages() -> None:
     for path in paths:
         card = validate_card(normalize_card(json.loads(path.read_text(encoding="utf-8"))))
         ext = card["data"]["extensions"]["rp_companion"]
-        assert ext["content_rating"] == "sfw" and ext["age"] >= 18 and len(ext["beats"]) >= 3
+        assert ext["content_rating"] == "sfw" and ext["age"] >= 18 and "beats" not in ext
         for lang in ("en", "uk", "ru"):
             view = localize(card, lang)
-            assert view["name"] and view["first_mes"] and view["tagline"]
-            assert len(view["beats"]) == len(ext["beats"])
+            assert view["name"] and view["first_mes"] and view["tagline"] and view["scenario"] and view["personality"]
             if lang != "en":
                 assert view["name"] != card["data"]["name"] or lang == "en"
 
 
 def test_macros() -> None:
     assert apply_macros("{{char}} sees {{User}} and <BOT>", "Mira", "Al\\1") == "Mira sees Al\\1 and Mira"
+
+
+def test_old_database_gets_new_columns(tmp_path) -> None:  # noqa: ANN001
+    from app import db as dbmod
+
+    url = f"sqlite:///{tmp_path / 'old.db'}"
+    eng = dbmod.init_engine(url)
+    with eng.begin() as conn:  # simulate a database from before the mood/scene_turns columns
+        conn.exec_driver_sql('ALTER TABLE game_session DROP COLUMN mood')
+        conn.exec_driver_sql('ALTER TABLE game_session DROP COLUMN scene_turns')
+    eng.dispose()
+    eng = dbmod.init_engine(url)
+    with eng.begin() as conn:
+        cols = {row[1]: row[4] for row in conn.exec_driver_sql('PRAGMA table_info("game_session")')}
+    assert cols["mood"] == "'calm'" and cols["scene_turns"] == "0"
+    eng.dispose()
+    dbmod.engine = None

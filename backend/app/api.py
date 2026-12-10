@@ -11,7 +11,7 @@ from sqlmodel import Session, col, func, select
 from .cards import LANGUAGES, CardError, localize, normalize_card, parse_card_bytes, slugify, validate_card
 from .config import config
 from .db import get_db
-from .engine import Engine, create_image, image_view, message_view, portrait_pending
+from .engine import MOODS, Engine, create_image, image_view, message_view, portrait_pending
 from .images import ImageService, compose_prompts, resolve_style
 from .llm import LLM, LLMError
 from .models import GameSession, Image, Message, Scenario
@@ -55,7 +55,7 @@ def scenario_summary(db: Session, sc: Scenario, lang: str) -> dict[str, Any]:
     portrait = f"/api/images/{sc.reference_image_id}/file" if sc.reference_image_id else None
     return {
         "id": sc.id, "name": v["name"], "tagline": v["tagline"], "tags": v["tags"], "content_rating": v["content_rating"],
-        "age": v["age"], "beats_total": len(v["beats"]), "bundled": sc.bundled, "portrait_url": portrait,
+        "age": v["age"], "bundled": sc.bundled, "portrait_url": portrait,
         "portrait_pending": portrait_pending(db, sc.id), "style": v["appearance"].get("style"),
         "saves": len(sessions), "last_session_id": sessions[0].id if sessions else None,
     }
@@ -66,7 +66,7 @@ def scenario_detail(db: Session, sc: Scenario, lang: str) -> dict[str, Any]:
     out = scenario_summary(db, sc, lang)
     out.update({
         "description": v["description"], "personality": v["personality"], "scenario": v["scenario"],
-        "player_role": v["player_role"], "beats": [{"goal": b["goal"]} for b in v["beats"]],
+        "player_role": v["player_role"], "first_mes": v["first_mes"],
         "sessions": [session_summary(db, s) for s in db.exec(
             select(GameSession).where(GameSession.scenario_id == sc.id).order_by(col(GameSession.updated_at).desc())
         ).all()],
@@ -131,11 +131,53 @@ def regenerate_portrait(scenario_id: str, db: Session = Depends(get_db), svc: Im
     return image_view(img)
 
 
+@router.get("/scenarios/{scenario_id}/gallery")
+def scenario_gallery(scenario_id: str, db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+    """Every finished image of a story: portraits and scenes from all saves, newest first."""
+    sc = _get_or_404(db, Scenario, scenario_id)
+    rows = db.exec(
+        select(Image).where(Image.scenario_id == sc.id, Image.status == "done").order_by(col(Image.id).desc())
+    ).all()
+    return [image_view(i) | {"is_reference": i.id == sc.reference_image_id} for i in rows]
+
+
+@router.post("/scenarios/{scenario_id}/reference/{image_id}")
+def set_reference(scenario_id: str, image_id: int, lang: str | None = None, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Make any finished image of this story its portrait and IP-Adapter face reference."""
+    sc = _get_or_404(db, Scenario, scenario_id)
+    img = _get_or_404(db, Image, image_id)
+    if img.scenario_id != sc.id or img.status != "done" or img.blurred:
+        raise HTTPException(400, "This image cannot be used as the portrait.")
+    sc.reference_image_id = img.id
+    db.add(sc)
+    db.commit()
+    return scenario_summary(db, sc, _lang(db, lang))
+
+
 # ---------- sessions ----------
+
+@router.get("/sessions")
+def recent_sessions(limit: int = 50, db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+    """Recent saves across all stories, for the chat list."""
+    out = []
+    games = db.exec(select(GameSession).order_by(col(GameSession.updated_at).desc()).limit(min(limit, 200))).all()
+    for g in games:
+        sc = db.get(Scenario, g.scenario_id)
+        if sc is None:
+            continue
+        view = localize(sc.card, g.language)
+        last = db.exec(select(Message).where(Message.session_id == g.id).order_by(col(Message.id).desc())).first()
+        out.append(session_summary(db, g) | {
+            "scenario_id": sc.id, "character_name": view["name"],
+            "portrait_url": f"/api/images/{sc.reference_image_id}/file" if sc.reference_image_id else None,
+            "last_message": (last.content[:140] if last else ""), "last_role": last.role if last else None,
+        })
+    return out
+
 
 def session_summary(db: Session, s: GameSession) -> dict[str, Any]:
     count = db.exec(select(func.count()).select_from(Message).where(Message.session_id == s.id)).one()
-    return {"id": s.id, "player_name": s.player_name, "language": s.language, "beat_index": s.beat_index,
+    return {"id": s.id, "player_name": s.player_name, "language": s.language, "mood": s.mood,
             "messages": count, "updated_at": s.updated_at.isoformat()}
 
 
@@ -167,8 +209,7 @@ def get_session(session_id: int, db: Session = Depends(get_db)) -> dict[str, Any
     return {
         "id": game.id, "scenario_id": sc.id, "player_name": game.player_name, "language": game.language,
         "character": {"name": view["name"], "portrait_url": f"/api/images/{sc.reference_image_id}/file" if sc.reference_image_id else None},
-        "beat_index": game.beat_index, "beats_total": len(view["beats"]),
-        "beat_goal": view["beats"][game.beat_index]["goal"] if game.beat_index < len(view["beats"]) else None,
+        "mood": game.mood,
         "messages": [message_view(m) for m in msgs], "images": [image_view(i) for i in imgs],
         "memory": {"summary": game.summary, "facts": game.facts},
     }
@@ -214,6 +255,46 @@ def continue_story(session_id: int, db: Session = Depends(get_db), eng: Engine =
     """Generate a reply without a new player message (used after deleting or editing the last reply)."""
     _get_or_404(db, GameSession, session_id)
     return _sse(eng.run_turn(session_id, None))
+
+
+class ImproveText(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
+
+
+@router.post("/sessions/{session_id}/improve")
+async def improve_text(session_id: int, body: ImproveText, db: Session = Depends(get_db), eng: Engine = Depends(engine)) -> dict[str, str]:
+    """Rewrite the player's draft before sending it. Nothing is saved."""
+    _get_or_404(db, GameSession, session_id)
+    try:
+        return {"text": await eng.improve_text(session_id, body.text)}
+    except LLMError as e:
+        raise HTTPException(502, str(e)) from e
+
+
+# ---------- music ----------
+
+MUSIC_EXTS = {".mp3": "audio/mpeg", ".ogg": "audio/ogg", ".opus": "audio/ogg", ".wav": "audio/wav", ".m4a": "audio/mp4", ".flac": "audio/flac"}
+
+
+@router.get("/music")
+def music_library() -> dict[str, Any]:
+    """Moods plus any tracks the user put in music/<mood>/. Moods without tracks use the built-in generated music."""
+    tracks: dict[str, list[str]] = {}
+    for mood in MOODS:
+        folder = config.music_dir / mood
+        files = sorted(p.name for p in folder.iterdir() if p.suffix.lower() in MUSIC_EXTS) if folder.is_dir() else []
+        tracks[mood] = [f"/api/music/{mood}/{name}" for name in files]
+    return {"moods": list(MOODS), "tracks": tracks}
+
+
+@router.get("/music/{mood}/{name}")
+def music_file(mood: str, name: str) -> FileResponse:
+    if mood not in MOODS:
+        raise HTTPException(404, "Unknown mood.")
+    path = (config.music_dir / mood / name).resolve()
+    if path.parent != (config.music_dir / mood).resolve() or path.suffix.lower() not in MUSIC_EXTS or not path.is_file():
+        raise HTTPException(404, "Track not found.")
+    return FileResponse(path, media_type=MUSIC_EXTS[path.suffix.lower()])
 
 
 class EditMessage(BaseModel):
@@ -315,7 +396,8 @@ def get_image_file(image_id: int, db: Session = Depends(get_db)) -> FileResponse
     path = config.images_dir / img.filename
     if not path.exists():
         raise HTTPException(404, "Image file is missing.")
-    return FileResponse(path, media_type="image/png", headers={"Cache-Control": "private, max-age=31536000, immutable"})
+    media = {".webp": "image/webp", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}.get(path.suffix.lower(), "image/png")
+    return FileResponse(path, media_type=media, headers={"Cache-Control": "private, max-age=31536000, immutable"})
 
 
 class RegenerateImage(BaseModel):

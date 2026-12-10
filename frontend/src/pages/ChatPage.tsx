@@ -1,12 +1,32 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { api, streamTurn, type GameState, type Message, type SceneImage, type TurnEvent } from "../api";
+import { api, streamTurn, type GameState, type Message, type Mood, type SceneImage, type TurnEvent } from "../api";
 import { MemoryPanel } from "../components/MemoryPanel";
 import { SceneImageCard } from "../components/SceneImageCard";
 import { ConfirmDialog, Portrait, RichText, Spinner } from "../components/ui";
 import { useI18n } from "../i18n";
+import { music } from "../music";
 
-export function ChatPage() {
+const MUSIC_KEY = "rpc.music";
+const VOLUME_KEY = "rpc.musicVolume";
+
+function readPref(key: string, fallback: string): string {
+  try {
+    return localStorage.getItem(key) ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writePref(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    /* storage unavailable: preference lasts for this page only */
+  }
+}
+
+export function ChatPage({ onOpenNav }: { onOpenNav: () => void }) {
   const { sessionId } = useParams();
   const id = Number(sessionId);
   const { t } = useI18n();
@@ -15,10 +35,11 @@ export function ChatPage() {
   const [streaming, setStreaming] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [editing, setEditing] = useState<{ id: number; text: string } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<number | null>(null);
+  const [improving, setImproving] = useState(false);
+  const [beforeImprove, setBeforeImprove] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -26,6 +47,8 @@ export function ChatPage() {
   const reload = useCallback(() => api.session(id).then(setGame), [id]);
 
   useEffect(() => {
+    setGame(null);
+    setMemoryOpen(false);
     reload().catch((e) => setError(e.message));
     return () => abortRef.current?.abort();
   }, [reload]);
@@ -46,12 +69,8 @@ export function ChatPage() {
         setStreaming(null);
         setGame((g) => g && { ...g, messages: [...g.messages, e.data] });
         break;
-      case "beat":
-        if (e.data.advanced) {
-          setNotice(e.data.beat_index < e.data.total ? t("chat.newChapter", { i: e.data.beat_index + 1 }) : t("chat.storyComplete"));
-          setTimeout(() => setNotice(null), 5000);
-        }
-        setGame((g) => g && { ...g, beat_index: e.data.beat_index });
+      case "mood":
+        setGame((g) => g && { ...g, mood: e.data.mood });
         break;
       case "image":
         setGame((g) => g && { ...g, images: [...g.images, e.data] });
@@ -85,7 +104,25 @@ export function ChatPage() {
     const text = draft.trim();
     if (!text || busy) return;
     setDraft("");
+    setBeforeImprove(null);
     void runTurn(`/sessions/${id}/messages`, { content: text });
+  };
+
+  const improve = async () => {
+    const text = draft.trim();
+    if (!text || improving) return;
+    setImproving(true);
+    setError(null);
+    try {
+      const { text: better } = await api.improve(id, text);
+      setBeforeImprove(draft);
+      setDraft(better);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setImproving(false);
+      inputRef.current?.focus();
+    }
   };
 
   const regenerate = () => {
@@ -113,35 +150,32 @@ export function ChatPage() {
 
   const last = game.messages[game.messages.length - 1];
   const imagesAfter = (msgId: number | null) => game.images.filter((i) => i.after_message_id === msgId);
-  const chapter =
-    game.beats_total > 0
-      ? game.beat_index < game.beats_total
-        ? t("sc.chapterOf", { i: game.beat_index + 1, n: game.beats_total })
-        : t("sc.freePlay")
-      : null;
+  const portrait = game.character.portrait_url;
+  const painting = game.images.some((i) => i.kind === "scene" && (i.status === "queued" || i.status === "running"));
 
   return (
-    <div className={`chat-layout ${memoryOpen ? "with-panel" : ""}`}>
-      <aside className="chat-side">
-        <Portrait url={game.character.portrait_url} name={game.character.name} size="lg" />
-        <div className="chat-side-info">
-          <h2>{game.character.name}</h2>
-          {chapter && <span className="chapter">{chapter}</span>}
-        </div>
-        <div className="chat-side-actions">
-          <button className="btn ghost sm" onClick={showScene}>
-            📷 <span>{t("chat.showScene")}</span>
-          </button>
-          <button className={`btn ghost sm ${memoryOpen ? "active" : ""}`} onClick={() => setMemoryOpen((o) => !o)}>
-            🧠 <span>{t("chat.memory")}</span>
-          </button>
-          <Link to={`/scenario/${encodeURIComponent(game.scenario_id)}`} className="btn ghost sm desktop-only">
-            ← <span>{t("chat.library")}</span>
-          </Link>
-        </div>
-      </aside>
-
+    <div className={`chat ${memoryOpen ? "with-panel" : ""}`}>
       <section className="chat-main">
+        <header className="chat-head">
+          <button className="icon-btn mobile-only" onClick={onOpenNav} aria-label={t("nav.menu")}>
+            <svg viewBox="0 0 24 24" aria-hidden><path d="M3 6h18M3 12h18M3 18h18" /></svg>
+          </button>
+          <Link to={`/scenario/${encodeURIComponent(game.scenario_id)}`} className="chat-who">
+            <Portrait url={portrait} name={game.character.name} size="md" />
+            <span className="chat-who-text">
+              <strong>{game.character.name}</strong>
+              <span className="mood-tag">♪ {t(`mood.${game.mood}`)}</span>
+            </span>
+          </Link>
+          <div className="chat-tools">
+            <MusicControl mood={game.mood} />
+            <button className={`tool ${memoryOpen ? "on" : ""}`} onClick={() => setMemoryOpen((o) => !o)} aria-pressed={memoryOpen} title={t("chat.memory")}>
+              <svg viewBox="0 0 24 24" aria-hidden><path d="M6 4h12v16l-6-4-6 4z" /></svg>
+              <span>{t("chat.memory")}</span>
+            </button>
+          </div>
+        </header>
+
         <div className="messages" aria-live="polite">
           {imagesAfter(null).map((img) => (
             <SceneImageCard key={img.id} image={img} onReplace={replaceImage} />
@@ -151,6 +185,7 @@ export function ChatPage() {
               <MessageBubble
                 m={m}
                 name={m.role === "assistant" ? game.character.name : game.player_name}
+                portrait={portrait}
                 isLast={m.id === last?.id}
                 busy={busy}
                 editing={editing?.id === m.id ? editing.text : null}
@@ -170,17 +205,18 @@ export function ChatPage() {
             </div>
           ))}
           {streaming !== null && (
-            <div className="bubble assistant streaming">
-              <div className="bubble-name">{game.character.name}</div>
-              {streaming ? <RichText text={streaming} /> : <span className="typing"><i /><i /><i /></span>}
+            <div className="msg assistant">
+              <Portrait url={portrait} name={game.character.name} size="sm" />
+              <div className="bubble streaming">
+                {streaming ? <RichText text={streaming} /> : <span className="typing"><i /><i /><i /></span>}
+              </div>
             </div>
           )}
           {!busy && last?.role === "user" && (
             <button className="btn ghost sm continue-btn" onClick={() => runTurn(`/sessions/${id}/continue`)}>
-              ▶ {t("chat.continue")}
+              {t("chat.continue")}
             </button>
           )}
-          {notice && <div className="notice">{notice}</div>}
           {error && (
             <div className="error-box" role="alert">
               {error}
@@ -192,6 +228,19 @@ export function ChatPage() {
           <div ref={bottomRef} />
         </div>
 
+        {beforeImprove !== null && (
+          <div className="improve-undo">
+            <button
+              className="chip"
+              onClick={() => {
+                setDraft(beforeImprove);
+                setBeforeImprove(null);
+              }}
+            >
+              {t("chat.undoImprove")}
+            </button>
+          </div>
+        )}
         <form
           className="composer"
           onSubmit={(e) => {
@@ -199,12 +248,43 @@ export function ChatPage() {
             send();
           }}
         >
+          <button
+            type="button"
+            className="picture"
+            onClick={showScene}
+            disabled={painting}
+            title={t("chat.showScene")}
+            aria-label={t("chat.showScene")}
+          >
+            {painting ? (
+              <Spinner />
+            ) : (
+              <svg viewBox="0 0 24 24" aria-hidden><path d="M4 7h3l2-2h6l2 2h3v12H4zM12 10a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z" /></svg>
+            )}
+            <span>{t("chat.showScene")}</span>
+          </button>
+          <button
+            type="button"
+            className="improve"
+            onClick={improve}
+            disabled={!draft.trim() || improving || busy}
+            title={t("chat.improve")}
+            aria-label={t("chat.improve")}
+          >
+            {improving ? (
+              <Spinner />
+            ) : (
+              <svg viewBox="0 0 24 24" aria-hidden><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8zM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z" /></svg>
+            )}
+            <span>{improving ? t("chat.improving") : t("chat.improve")}</span>
+          </button>
           <textarea
             ref={inputRef}
-            className="input"
-            rows={2}
+            className="composer-input"
+            rows={1}
             value={draft}
             placeholder={t("chat.placeholder")}
+            readOnly={improving}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -215,12 +295,12 @@ export function ChatPage() {
             maxLength={4000}
           />
           {busy ? (
-            <button type="button" className="btn ghost" onClick={() => abortRef.current?.abort()}>
-              ■ {t("chat.stop")}
+            <button type="button" className="send stop" onClick={() => abortRef.current?.abort()} aria-label={t("chat.stop")}>
+              <svg viewBox="0 0 24 24" aria-hidden><rect x="7" y="7" width="10" height="10" rx="1" /></svg>
             </button>
           ) : (
-            <button type="submit" className="btn primary" disabled={!draft.trim()}>
-              {t("chat.send")}
+            <button type="submit" className="send" disabled={!draft.trim()} aria-label={t("chat.send")}>
+              <svg viewBox="0 0 24 24" aria-hidden><path d="M4 12l16-8-6 16-3-6z" /></svg>
             </button>
           )}
         </form>
@@ -252,9 +332,88 @@ export function ChatPage() {
   );
 }
 
+/** Music toggle and volume. The mood comes from the story; music follows it while it is on. */
+function MusicControl({ mood }: { mood: Mood }) {
+  const { t } = useI18n();
+  const [on, setOn] = useState(() => readPref(MUSIC_KEY, "0") === "1");
+  const [volume, setVolume] = useState(() => Number(readPref(VOLUME_KEY, "0.6")) || 0.6);
+  const [open, setOpen] = useState(false);
+  const moodRef = useRef(mood);
+  moodRef.current = mood;
+
+  useEffect(() => {
+    api.music().then((lib) => music.setLibrary(lib)).catch(() => {});
+    music.setVolume(volume);
+    return () => music.stop(); // no music outside the chat
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Music was on last time: browsers need a gesture before audio, so start on the first click or key press.
+  useEffect(() => {
+    if (!on || music.playing) return;
+    const resume = () => music.start(moodRef.current);
+    document.addEventListener("pointerdown", resume, { once: true });
+    document.addEventListener("keydown", resume, { once: true });
+    return () => {
+      document.removeEventListener("pointerdown", resume);
+      document.removeEventListener("keydown", resume);
+    };
+  }, [on]);
+
+  useEffect(() => {
+    if (on && music.playing) music.setMood(mood);
+  }, [mood, on]);
+
+  const toggle = () => {
+    const next = !on;
+    setOn(next);
+    writePref(MUSIC_KEY, next ? "1" : "0");
+    if (next) music.start(mood);
+    else music.stop();
+  };
+
+  return (
+    <div className="music">
+      <button className={`tool ${on ? "on" : ""}`} onClick={toggle} aria-pressed={on} title={on ? t("music.off") : t("music.on")}>
+        <svg viewBox="0 0 24 24" aria-hidden>
+          <path d="M9 18V5l11-2v13" />
+          <circle cx="6" cy="18" r="3" />
+          <circle cx="17" cy="16" r="3" />
+          {!on && <path d="M3 3l18 18" />}
+        </svg>
+        <span>{on ? t("music.off") : t("music.on")}</span>
+      </button>
+      {on && (
+        <button className="tool volume-btn" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-label={t("music.volume")}>
+          <svg viewBox="0 0 24 24" aria-hidden><path d="M4 9v6h4l5 4V5L8 9zM16 9a4 4 0 0 1 0 6" /></svg>
+        </button>
+      )}
+      {on && open && (
+        <label className="volume-pop">
+          <span className="sr-only">{t("music.volume")}</span>
+          <input
+            type="range"
+            min={0}
+            max={1}
+            step={0.05}
+            value={volume}
+            onChange={(e) => {
+              const v = Number(e.target.value);
+              setVolume(v);
+              music.setVolume(v);
+              writePref(VOLUME_KEY, String(v));
+            }}
+          />
+        </label>
+      )}
+    </div>
+  );
+}
+
 function MessageBubble(props: {
   m: Message;
   name: string;
+  portrait: string | null;
   isLast: boolean;
   busy: boolean;
   editing: string | null;
@@ -267,38 +426,40 @@ function MessageBubble(props: {
   const { t } = useI18n();
   const { m, editing } = props;
   return (
-    <div className={`bubble ${m.role}`}>
-      <div className="bubble-name">{props.name}</div>
-      {editing !== null ? (
-        <div className="stack">
-          <textarea className="input" rows={5} value={editing} onChange={(e) => props.onEdit(e.target.value)} autoFocus />
-          <div className="row end">
-            <button className="btn ghost sm" onClick={props.onCancelEdit}>
-              {t("chat.cancel")}
+    <div className={`msg ${m.role}`}>
+      {m.role === "assistant" && <Portrait url={props.portrait} name={props.name} size="sm" />}
+      <div className="bubble">
+        {editing !== null ? (
+          <div className="stack">
+            <textarea className="input" rows={5} value={editing} onChange={(e) => props.onEdit(e.target.value)} autoFocus />
+            <div className="row end">
+              <button className="btn ghost sm" onClick={props.onCancelEdit}>
+                {t("chat.cancel")}
+              </button>
+              <button className="btn primary sm" disabled={!editing.trim()} onClick={() => props.onSaveEdit(editing.trim())}>
+                {t("chat.save")}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <RichText text={m.content} />
+        )}
+        {editing === null && !props.busy && (
+          <div className="bubble-actions">
+            {props.isLast && m.role === "assistant" && (
+              <button className="chip" onClick={props.onRegenerate}>
+                {t("chat.regenerate")}
+              </button>
+            )}
+            <button className="chip" onClick={() => props.onEdit(m.content)}>
+              {t("chat.edit")}
             </button>
-            <button className="btn primary sm" disabled={!editing.trim()} onClick={() => props.onSaveEdit(editing.trim())}>
-              {t("chat.save")}
+            <button className="chip danger" onClick={props.onDelete}>
+              {t("chat.deleteFrom")}
             </button>
           </div>
-        </div>
-      ) : (
-        <RichText text={m.content} />
-      )}
-      {editing === null && !props.busy && (
-        <div className="bubble-actions">
-          {props.isLast && m.role === "assistant" && (
-            <button className="chip" onClick={props.onRegenerate} title={t("chat.regenerate")}>
-              ↻ <span>{t("chat.regenerate")}</span>
-            </button>
-          )}
-          <button className="chip" onClick={() => props.onEdit(m.content)} title={t("chat.edit")}>
-            ✎ <span>{t("chat.edit")}</span>
-          </button>
-          <button className="chip danger" onClick={props.onDelete} title={t("chat.deleteFrom")}>
-            ✕ <span>{t("chat.deleteFrom")}</span>
-          </button>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }

@@ -5,20 +5,19 @@ from app.safety import sanitize_image_prompt
 VIEW = {
     "name": "Mira", "description": "Owns a cafe.", "personality": "ironic", "scenario": "{{user}} walks in.",
     "mes_example": "<START>\n{{user}}: hi\n{{char}}: *nods* hi", "player_role": {"summary": "a stranger"},
-    "beats": [{"goal": "meet", "exit": "free coffee", "image": ""}],
 }
 
 
-def build(history: list[tuple[str, str]], ctx: int = 8192, beat_turns: int = 0) -> list[dict[str, str]]:
+def build(history: list[tuple[str, str]], ctx: int = 8192, scene_turns: int = 0) -> list[dict[str, str]]:
     return build_messages(
-        VIEW, player="Alex", language="uk", nsfw=False, beat_index=0, beat_turns=beat_turns, summary="Met in rain.",
+        VIEW, player="Alex", language="uk", nsfw=False, scene_turns=scene_turns, summary="Met in rain.",
         facts=["Mira hates pity"], history=history, context_tokens=ctx, max_reply_tokens=400,
     )
 
 
 def test_prompt_order_and_content() -> None:
     sys = build([("assistant", "We close soon."), ("user", "Coffee?")])[0]["content"]
-    order = [sys.index(s) for s in ("You are Mira", "## Mira", "## Current story beat", "## Story so far", "## Example replies")]
+    order = [sys.index(s) for s in ("You are Mira", "## Mira", "## Story direction", "## Story so far", "## Example replies")]
     assert order == sorted(order)
     assert "Write in Ukrainian" in sys and "Alex walks in." in sys and "Mira hates pity" in sys
 
@@ -37,8 +36,10 @@ def test_examples_dropped_before_history_when_context_is_tight() -> None:
     assert "## Example replies" in build(history[1:], ctx=3000)[0]["content"]  # fits → examples kept
 
 
-def test_beat_nudge_after_many_turns() -> None:
-    assert "lingered too long" in build([], beat_turns=20)[0]["content"]
+def test_free_play_direction_and_nudge_on_long_scene() -> None:
+    calm = build([], scene_turns=2)[0]["content"]
+    assert "There is no fixed plot" in calm and "new development" not in calm
+    assert "new development" in build([], scene_turns=8)[0]["content"]
 
 
 def test_clean_reply_cuts_player_paragraphs() -> None:

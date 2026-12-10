@@ -2,9 +2,13 @@
 
 Local, open-source roleplay with an AI character. Pick a story, play the second character, and the AI plays its hero, describes actions, and sends generated scene photos with a consistent face at key moments. No accounts, no subscriptions, nothing leaves your machine.
 
-- 3 bundled stories (romance, sci-fi, fantasy) with chapters ("beats"), in **English, Ukrainian and Russian**
+- 14 bundled anime-style stories (isekai, cyberpunk, dark fantasy, xianxia, office romcom, horror…) and ready-made portraits, in **English, Ukrainian and Russian**
+- A character gallery with genre filters, a chat list like a messenger, and a per-story gallery of every image you generate
+- Free play: a card only sets up the background, the opening situation and the character; the AI improvises the rest
 - Streaming chat: `*actions*` in italics, speech as plain text; regenerate, edit, delete-from-here
 - Scene photos via ComfyUI + IP-Adapter (same face every time), editable prompt and regeneration
+- "Improve with AI" polishes your message before you send it
+- Music that follows the mood of the scene: generated in the browser, or your own files in [`music/`](music/README.md)
 - Transparent memory: an editable story summary and key facts
 - Import of **Character Card V2** (`.json` or `.png` from SillyTavern, Chub…)
 - Several saves per story, mobile-friendly UI
@@ -35,15 +39,15 @@ Weights are not part of the repo. Check each model's license before use. Any Ope
 
 ```
 browser ──► web (nginx) ──► backend (FastAPI + SQLite)
-                                   ├─► ollama   (chat, beat checks, memory summaries, image tags)
+                                   ├─► ollama   (chat, scene and mood checks, memory summaries, image tags, text polishing)
                                    └─► comfyui  (SDXL + IP-Adapter, one job at a time)
 ```
 
 On each turn the backend:
 
-1. Builds the prompt from the rules, the card, the current beat, memory, style examples and recent history (examples are dropped first when context is tight).
+1. Builds the prompt from the rules, the card, story direction, memory, style examples and recent history (examples are dropped first when context is tight).
 2. Streams the reply over SSE, using stop strings plus post-processing so the model never writes the player's lines.
-3. Asks the LLM for a short JSON verdict on whether the beat is done. When a beat advances, it queues a scene photo (at most one automatic photo every 5 turns).
+3. Asks the LLM for a short JSON verdict: did the scene change (new place, time skip, turning point), and which music mood fits now. A new scene queues a scene photo (at most one automatic photo every 5 turns); a new mood crossfades the music.
 4. Every ~20 messages, folds older messages into the summary and the fact list.
 
 The first image for a character is a portrait generated in the app. That portrait becomes the IP-Adapter reference, so every later scene keeps the same face. A `lora` in the card's `appearance` gets wired in automatically. You can drop your own ComfyUI workflows (API format) into `workflows/`. Placeholders: `{{POSITIVE}} {{NEGATIVE}} {{SEED}} {{CHECKPOINT}} {{WIDTH}} {{HEIGHT}} {{STEPS}} {{CFG}} {{SAMPLER}} {{SCHEDULER}} {{REFERENCE}}`.
@@ -58,11 +62,12 @@ A scenario is a Character Card V2. Our extra fields live in `data.extensions.rp_
 | `content_rating` | `sfw` / `nsfw` |
 | `tagline` | One-line pitch shown in the library |
 | `player_role` | `default_name`, `summary` |
-| `beats[]` | `goal`, `exit` (transition condition), `image` (English scene hint) |
 | `appearance` | `style` (`anime`/`realistic`), `tags`, optional `lora` |
-| `translations.{uk,ru}` | Translated card fields, `player_role`, and beat `goal`/`exit` |
+| `translations.{uk,ru}` | Translated card fields and `player_role` |
 
 Imported cards without `age` or `content_rating` ask for them in the UI.
+
+Put a portrait next to the card as `<id>.webp` (or `.png`/`.jpg`) and it becomes the character's picture and face reference on first start. Cards you don't want to publish, such as fan fiction with characters from existing anime, go in `scenarios-local/`: it loads the same way and is git-ignored.
 
 ## Safety
 

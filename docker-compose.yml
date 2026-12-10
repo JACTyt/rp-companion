@@ -35,6 +35,8 @@ services:
     volumes:
       - app-data:/data
       - ./scenarios:/app/scenarios:ro
+      - ./scenarios-local:/app/scenarios-local:ro
+      - ./music:/app/music:ro
       - ./workflows:/app/workflows:ro
     depends_on: [ollama, comfyui]
     restart: unless-stopped

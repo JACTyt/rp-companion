@@ -20,12 +20,15 @@ export function SceneImageCard({ image, onReplace }: { image: SceneImage; onRepl
     if (img.status === "done" || img.status === "failed") return;
     const timer = setInterval(async () => {
       try {
-        setImg(await api.image(img.id));
+        const next = await api.image(img.id);
+        setImg(next);
+        if (next.status === "done" || next.status === "failed") onReplace(next.id, next); // let the chat know it finished
       } catch {
         /* transient */
       }
     }, POLL_MS);
     return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [img.id, img.status]);
 
   const regenerate = async (newPrompt?: string) => {
