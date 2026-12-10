@@ -58,7 +58,7 @@ def compose_prompts(appearance_tags: str, scene_tags: str, style: str, nsfw: boo
     seen: set[str] = set()
     tags: list[str] = []
     for tag in ",".join(parts).split(","):
-        tag = tag.strip()
+        tag = " ".join(tag.replace("_", " ").split())  # Danbooru "short_hair" == "short hair"
         if tag and tag.lower() not in seen:  # dedupe so re-applying presets to an edited prompt is idempotent
             seen.add(tag.lower())
             tags.append(tag)

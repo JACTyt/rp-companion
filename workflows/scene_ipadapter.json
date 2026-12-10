@@ -14,10 +14,10 @@
   "12": {
     "class_type": "IPAdapter",
     "inputs": {
-      "weight": 0.7,
+      "weight": 0.6,
       "start_at": 0.0,
-      "end_at": 1.0,
-      "weight_type": "standard",
+      "end_at": 0.8,
+      "weight_type": "prompt is more important",
       "model": ["11", 0],
       "ipadapter": ["11", 1],
       "image": ["10", 0]

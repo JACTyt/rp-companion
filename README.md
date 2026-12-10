@@ -86,6 +86,16 @@ uv venv && uv pip install -r requirements-dev.txt
 cd frontend && npm install && npm run dev
 ```
 
+ComfyUI without Docker (download the weights into `ComfyUI/models/{checkpoints,ipadapter,clip_vision}` with the same file names as `scripts/download-models.sh`):
+
+```bash
+git clone https://github.com/comfyanonymous/ComfyUI && cd ComfyUI
+git clone https://github.com/cubiq/ComfyUI_IPAdapter_plus custom_nodes/ComfyUI_IPAdapter_plus
+uv venv --python 3.12 && uv pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu128
+uv pip install -r requirements.txt
+.venv/Scripts/python main.py --port 8188 --lowvram   # --lowvram for 8 GB GPUs
+```
+
 The backend defaults to Ollama at `localhost:11434` and ComfyUI at `localhost:8188`. Override them with `RPC_*` env vars (see `backend/app/config.py`). Tests use a fake LLM and a fake ComfyUI, so no GPU is needed.
 
 ## License

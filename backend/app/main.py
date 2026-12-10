@@ -17,6 +17,7 @@ from .models import Scenario
 from .safety import SafetyError
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+logging.getLogger("httpx").setLevel(logging.WARNING)  # ComfyUI history polling would log every second
 log = logging.getLogger("rp_companion")
 
 

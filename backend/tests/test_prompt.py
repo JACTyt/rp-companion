@@ -54,6 +54,12 @@ def test_image_prompt_safety() -> None:
     assert sanitize_image_prompt("teen, child, cafe") == "cafe"
 
 
+def test_compose_prompts_dedupes_danbooru_underscores() -> None:
+    pos, _ = compose_prompts("short black hair, green eyes", "short_black_hair, Green_Eyes, behind_counter", "anime", nsfw=False)
+    assert pos.count("short black hair") == 1 and "green eyes" in pos.lower() and pos.lower().count("green eyes") == 1
+    assert "behind counter" in pos and "_" not in pos
+
+
 def test_workflow_fill_keeps_types_and_lora_rewires() -> None:
     wf = fill_workflow(load_workflow("portrait"), {"SEED": 42, "STEPS": 20, "POSITIVE": "a", "NEGATIVE": "b",
                                                    "CHECKPOINT": "c", "WIDTH": 8, "HEIGHT": 8, "CFG": 5.0,
