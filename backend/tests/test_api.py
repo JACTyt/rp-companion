@@ -381,3 +381,56 @@ def test_place_picture_drops_people_tags() -> None:
     for tag in ("1girl", "solo", "standing", "leaning forward", "green eyes", "short black hair"):
         assert tag not in pos, tag
     assert "1girl" in neg
+
+
+def test_scene_picture_follows_the_story_not_the_card(client: TestClient, fake_llm: FakeLLM, fake_comfy: FakeComfy) -> None:
+    game = start(client)
+    wait_images_done(client, game["id"])
+    card_outfit = "linen apron"  # mira.json: "... linen apron, white shirt, rolled sleeves"
+
+    # The story changed her clothes: the card outfit must not fight the moment.
+    fake_llm.clothing = "red raincoat, wet hair"
+    setup = client.get(f"/api/sessions/{game['id']}").json()["setup"]
+    client.put(f"/api/sessions/{game['id']}/setup", json={**setup, "scenario": "They meet again on a rainy pier."})
+    client.put(f"/api/sessions/{game['id']}/memory", json={"summary": "Mira closed the cafe and walked to the harbor.", "facts": []})
+    client.post(f"/api/sessions/{game['id']}/images", json={"shot": "full"})
+    img = wait_images_done(client, game["id"])[-1]
+    assert "red raincoat" in img["prompt"] and card_outfit not in img["prompt"]
+    assert "short black hair" in img["prompt"] and "green eyes" in img["prompt"]  # identity stays
+
+    board = next(c for c in reversed(fake_llm.calls) if "storyboard artist" in c[0]["content"])[1]["content"]
+    assert "rainy pier" in board and "walked to the harbor" in board  # chat setup and memory reach the storyboard
+    assert "THE MOMENT TO DRAW" in board and "usual outfit: " in board
+
+    # Unchanged clothes keep the card outfit.
+    fake_llm.clothing = "usual"
+    client.post(f"/api/sessions/{game['id']}/images", json={"shot": "medium"})
+    assert card_outfit in wait_images_done(client, game["id"])[-1]["prompt"]
+
+
+def test_storyboard_retries_once_after_a_failure(client: TestClient, fake_llm: FakeLLM, monkeypatch) -> None:  # noqa: ANN001
+    from app.llm import LLMError
+
+    game = start(client)
+    wait_images_done(client, game["id"])
+    original, failures = fake_llm.complete, []
+
+    async def flaky(model, messages, **kw):  # noqa: ANN001, ANN202
+        if "storyboard artist" in messages[0]["content"] and not failures:
+            failures.append(1)
+            raise LLMError("timeout")
+        return await original(model, messages, **kw)
+
+    monkeypatch.setattr(fake_llm, "complete", flaky)
+    client.post(f"/api/sessions/{game['id']}/images", json={})
+    img = wait_images_done(client, game["id"])[-1]
+    assert failures and "cafe interior" in img["prompt"]
+
+
+def test_removed_clothing_goes_to_the_negative_prompt() -> None:
+    from app.images import compose_prompts
+
+    pos, neg = compose_prompts("1girl, long black hair, elegant black dress, velvet choker", "on the sofa", "anime", True,
+                               shot="medium", clothing="lace lingerie, no dress, no choker")
+    assert "lace lingerie" in pos and "dress" not in pos and "choker" not in pos
+    assert "dress" in neg and "choker" in neg

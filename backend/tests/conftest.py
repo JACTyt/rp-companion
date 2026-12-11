@@ -22,6 +22,7 @@ class FakeLLM:
         self.new_scene = False
         self.mood = "romantic"
         self.shot = "medium"
+        self.clothing = "usual"
         self.tools_supported = True
         self.picture: dict[str, str] | None = None  # arguments of the show_picture call the director makes, None = no picture
         self.calls: list[list[dict[str, str]]] = []
@@ -35,7 +36,7 @@ class FakeLLM:
         self.calls.append(messages)
         system = messages[0]["content"]
         if "storyboard artist" in system:
-            return json.dumps({"shot": self.shot, "tags": "cafe interior, night, rain, warm light"})
+            return json.dumps({"shot": self.shot, "clothing": self.clothing, "tags": "cafe interior, night, rain, warm light"})
         if "story analyst" in system:
             return json.dumps({"new_scene": self.new_scene, "mood": self.mood, "scene": "at the counter, smiling"})
         if "editor for a roleplay" in system:

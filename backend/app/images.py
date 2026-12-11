@@ -71,6 +71,30 @@ _PERSON_TAG = re.compile(
 )
 
 
+# Card appearance mixes who the character is (hair, eyes, horns) with what they wear, carry and how they look.
+# In a scene the story decides the outfit and the expression, so only identity tags are always kept.
+_OUTFIT_TAG = re.compile(
+    r"\b(?:dress|gown|robes?|shirt|blouse|apron|suit|jacket|coat|cloak|hoodie|kimono|hanfu|yukata|uniform|jumpsuit|"
+    r"tank top|shorts|skirt|pants|jeans|breastplate|armou?r|scarf|hat|choker|cravat|tie|sleeves|lingerie|bra|panties|"
+    r"bikini|swimsuit|clothes|clothing|techwear|sweater|cardigan|vest|boots|gloves|stockings|thighhighs|holster|"
+    r"sword|katana|fan|pistols?|guns?|talismans?|cigarette|staff|office lady|noble lady|pilot|samurai|wizard|captain)\b",
+    re.IGNORECASE,
+)
+_EXPRESSION_TAG = re.compile(r"\b(?:smil\w*|smirk\w*|grin\w*|frown\w*|blush\w*|pout\w*|expression)\b", re.IGNORECASE)
+USUAL_CLOTHING = ("", "usual", "same", "default", "unchanged", "none")
+
+
+def split_appearance(tags: str) -> tuple[str, str]:
+    """Split card appearance tags into (identity, usual outfit and props). Expression tags are dropped."""
+    identity: list[str] = []
+    outfit: list[str] = []
+    for tag in (t.strip() for t in tags.split(",")):
+        if not tag or _EXPRESSION_TAG.search(tag):
+            continue
+        (outfit if _OUTFIT_TAG.search(tag) else identity).append(tag)
+    return ", ".join(identity), ", ".join(outfit)
+
+
 def shot_of(name: str | None) -> str:
     return name if name in SHOTS else DEFAULT_SHOT
 
@@ -85,10 +109,14 @@ def resolve_style(setting_style: str, scenario_style: str | None) -> str:
     return scenario_style if scenario_style in STYLE_PRESETS else "anime"
 
 
-def compose_prompts(appearance_tags: str, scene_tags: str, style: str, nsfw: bool, shot: str | None = None) -> tuple[str, str]:
-    """Build positive/negative prompts. Order matters to SDXL: quality, framing, who, then the moment.
+def compose_prompts(
+    appearance_tags: str, scene_tags: str, style: str, nsfw: bool, shot: str | None = None, clothing: str | None = None
+) -> tuple[str, str]:
+    """Build positive/negative prompts. Order matters to SDXL: quality, framing, who, what they wear, then the moment.
 
-    `shot` is set for scene pictures only; portraits keep their own framing hint.
+    `shot` is set for scene pictures only; portraits keep the full card appearance. In a scene the card's usual outfit
+    is used only while the story has not changed it (`clothing` empty or "usual"), and card expressions never override
+    the moment's.
     """
     preset = STYLE_PRESETS[style]
     extra_negative: list[str] = []
@@ -99,6 +127,15 @@ def compose_prompts(appearance_tags: str, scene_tags: str, style: str, nsfw: boo
         extra_negative.append(SINGLE_FRAME_NEGATIVE)
         if spec["character"]:
             framing.append("solo")
+            identity, outfit = split_appearance(appearance_tags)
+            worn = outfit if (clothing or "").strip().lower() in USUAL_CLOTHING else clothing
+            # "no dress" in a positive prompt still pulls a dress in: move removed pieces to the negative prompt.
+            kept = [t.strip() for t in worn.split(",") if t.strip()]
+            removed = [t[3:].strip() for t in kept if t.lower().startswith("no ")]
+            worn = ", ".join(t for t in kept if not t.lower().startswith("no "))
+            if removed:
+                extra_negative.append(", ".join(removed))
+            appearance_tags = ", ".join(t for t in (identity, worn) if t)
         else:
             appearance_tags = ""
             extra_negative.append(NO_PEOPLE_NEGATIVE)
@@ -307,27 +344,34 @@ class ImageService:
             finally:
                 self.queue.task_done()
 
-    async def _scene_plan(self, img: Image, view: dict[str, Any], settings: dict[str, Any], style: str) -> tuple[str, str]:
-        """Pick a camera shot for this moment and describe it. Returns (shot, tags)."""
+    async def _scene_plan(
+        self, img: Image, view: dict[str, Any], settings: dict[str, Any], style: str
+    ) -> tuple[str, str, str]:
+        """Pick a camera shot for this moment and describe it. Returns (shot, tags, clothing)."""
         if img.kind == "portrait":
-            return "", PORTRAIT_HINT
-        transcript, previous_shot = "", ""
+            return "", PORTRAIT_HINT, ""
+        context, moment, summary, previous_shot = "", "", "", ""
         name = view["name"]
         player = view["player_role"].get("default_name", "the player")
         if img.session_id:
             with dbmod.new_session() as db:
                 game = db.get(GameSession, img.session_id)
-                player = game.player_name if game else player
+                if game:
+                    player, summary = game.player_name, game.summary
                 q = select(Message).where(Message.session_id == img.session_id)
                 if img.after_message_id:
                     q = q.where(Message.id <= img.after_message_id)
-                msgs = db.exec(q.order_by(Message.id.desc()).limit(6)).all()  # type: ignore[union-attr]
+                msgs = list(reversed(db.exec(q.order_by(Message.id.desc()).limit(7)).all()))  # type: ignore[union-attr]
                 prev = db.exec(
                     select(Image).where(Image.session_id == img.session_id, Image.kind == "scene", Image.id != img.id, Image.shot != "")
                     .order_by(Image.id.desc())  # type: ignore[union-attr]
                 ).first()
                 previous_shot = prev.shot if prev else ""
-            transcript = format_transcript([(m.role, m.content) for m in reversed(msgs)], name, player)
+            if msgs:
+                last = msgs[-1]
+                moment = format_transcript([(last.role, last.content)], name, player)
+                context = format_transcript([(m.role, m.content) for m in msgs[:-1]], name, player)
+        identity, outfit = split_appearance(view["appearance"].get("tags", ""))
         if img.shot in SHOTS:
             shots_rule = f'The shot is fixed: "{img.shot}".'
         else:
@@ -345,36 +389,45 @@ class ImageService:
         tag_style = "Danbooru-style tags" if style == "anime" else "short comma-separated phrases"
         messages = [
             {"role": "system", "content": "You are a storyboard artist for an illustrated roleplay. You choose the camera shot for one "
-             "picture and write its Stable Diffusion prompt. Reply with a single JSON object only."},
+             "picture and write its Stable Diffusion prompt from what is happening NOW. Reply with a single JSON object only."},
             {"role": "user", "content": (
-                f"Character: {name}. Fixed appearance, already in the prompt (do not repeat it): {view['appearance'].get('tags', '') or '-'}\n"
-                f"Story setting: {view.get('scenario', '')[:400] or '-'}\n"
+                f"Character: {name}. Identity, already in the prompt (do not repeat): {identity or '-'}\n"
+                f"{name}'s usual outfit: {outfit or '-'}\n"
+                f"Original premise (may be outdated: where the recent story differs, the recent story wins): "
+                f"{view.get('scenario', '')[:400] or '-'}\n"
+                f"Story so far: {summary[:600] or '-'}\n"
                 f"Scene note: {img.hint or '-'}\n"
-                f"Recent story (the LAST message is the moment to draw):\n{transcript or '-'}\n\n"
+                f"Earlier messages:\n{context or '-'}\n\n"
+                f"THE MOMENT TO DRAW (the last message):\n{moment or '-'}\n\n"
                 f"{shots_rule}\n"
+                "Work out from the story where they are now, what time it is, what " + name + " is wearing now and doing right now. "
                 "Reply as JSON:\n"
                 '{"shot": "selfie|closeup|medium|full|wide|place", '
-                f'"tags": "12-25 English {tag_style} for exactly this moment, most important first. '
-                f"With {name} in frame: what {name} is doing, pose, facial expression, gaze, hands and held objects, "
-                "clothing only if it differs from the usual look; then the place, furniture and objects, time of day, lighting, weather. "
-                f"For place: the room or landscape, notable objects, time of day, lighting, atmosphere. "
+                f'"clothing": "what {name} is wearing at this moment as English tags, from the story; \'usual\' if the story did not change it", '
+                f'"tags": "12-25 English {tag_style} for exactly this moment, most important first: what {name} is doing, pose, '
+                "facial expression, gaze, hands and held objects; then the current place, furniture and objects, time of day, "
+                "lighting, weather. For place: the room or landscape, notable objects, time of day, lighting, atmosphere. "
                 f"Draw only what the story says is there now. Never draw {player}; use pov if {player}'s presence matters, "
                 'for example pov, hand holding."}'
             )},
         ]
-        try:
-            raw = await self.llm.complete(settings["llm_model"], messages, max_tokens=220, temperature=0.4)
-        except LLMError as e:
-            log.warning("Scene planning failed, using hint: %s", e)
-            return shot_of(img.shot), img.hint
+        raw = ""
+        for attempt in (1, 2):  # one retry: a missed plan would paint the character with no moment at all
+            try:
+                raw = await self.llm.complete(settings["llm_model"], messages, max_tokens=300, temperature=0.4)
+            except LLMError as e:
+                log.warning("Scene planning failed (attempt %d): %s", attempt, e)
+                continue
+            if raw.strip():
+                break
         plan = parse_json_object(raw)
         if plan:
-            shot, tags = str(plan.get("shot") or ""), str(plan.get("tags") or "")
+            shot, tags, clothing = str(plan.get("shot") or ""), str(plan.get("tags") or ""), str(plan.get("clothing") or "")
         else:
-            shot, tags = "", raw  # a model that ignored the JSON format still gave usable tags
+            shot, tags, clothing = "", raw, ""  # a model that ignored the JSON format still gave usable tags
         shot = img.shot if img.shot in SHOTS else shot_of(shot.strip().lower())
         tags = " ".join(tags.replace("\n", ", ").split()) or img.hint
-        return shot, tags
+        return shot, tags, " ".join(clothing.split())
 
     async def process(self, image_id: int) -> None:
         with dbmod.new_session() as db:
@@ -387,6 +440,9 @@ class ImageService:
             settings = get_settings(db)
             game = db.get(GameSession, img.session_id) if img.session_id else None
             view = localize(scenario.card, game.language if game else "en")
+            for field in ("scenario", "description", "personality"):  # this chat's own setup rewrites, as in the story
+                if game and (custom := getattr(game, f"setup_{field}")):
+                    view[field] = custom
             ref = db.get(Image, scenario.reference_image_id) if scenario.reference_image_id else None
             img.status = "running"
             db.add(img)
@@ -394,11 +450,12 @@ class ImageService:
 
         style = img.style
         if not img.prompt:
-            shot, tags = await self._scene_plan(img, view, settings, style)
+            shot, tags, clothing = await self._scene_plan(img, view, settings, style)
             if img.kind == "scene":
                 img.shot = shot
             img.prompt, img.negative = compose_prompts(
-                view["appearance"].get("tags", ""), tags, style, settings["nsfw"], shot=img.shot if img.kind == "scene" else None
+                view["appearance"].get("tags", ""), tags, style, settings["nsfw"],
+                shot=img.shot if img.kind == "scene" else None, clothing=clothing,
             )
 
         if settings["unload_llm_for_images"]:
