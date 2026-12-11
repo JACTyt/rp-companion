@@ -42,21 +42,54 @@ export function ChatPage({ onOpenNav }: { onOpenNav: () => void }) {
   const [beforeImprove, setBeforeImprove] = useState<string | null>(null);
   const [shot, setShot] = useState<Shot | "">("");
   const abortRef = useRef<AbortController | null>(null);
-  const bottomRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  // Follow new text only while the reader is at the bottom; scrolling up to read stops the follow.
+  const stickRef = useRef(true);
+  const [atBottom, setAtBottom] = useState(true);
+  const turnRef = useRef(0);
 
   const reload = useCallback(() => api.session(id).then(setGame), [id]);
 
   useEffect(() => {
     setGame(null);
     setMemoryOpen(false);
+    stickRef.current = true;
+    setAtBottom(true);
     reload().catch((e) => setError(e.message));
     return () => abortRef.current?.abort();
   }, [reload]);
 
-  useLayoutEffect(() => {
-    bottomRef.current?.scrollIntoView({ block: "end" });
-  }, [game?.messages.length, game?.images.length, streaming]);
+  const followIfStuck = useCallback(() => {
+    const el = listRef.current;
+    if (el && stickRef.current) el.scrollTop = el.scrollHeight;
+  }, []);
+
+  const toBottom = () => {
+    const el = listRef.current;
+    if (!el) return;
+    stickRef.current = true;
+    setAtBottom(true);
+    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+  };
+
+  const onScroll = () => {
+    const el = listRef.current;
+    if (!el) return;
+    const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    stickRef.current = near;
+    setAtBottom(near);
+  };
+
+  useLayoutEffect(followIfStuck, [game?.messages.length, game?.images, streaming, followIfStuck]);
+
+  // Pictures grow the list when they finish loading; keep the bottom in view if the reader is there.
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el) return;
+    el.addEventListener("load", followIfStuck, true);
+    return () => el.removeEventListener("load", followIfStuck, true);
+  }, [game !== null, followIfStuck]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const onEvent = (e: TurnEvent) => {
     switch (e.event) {
@@ -67,7 +100,9 @@ export function ChatPage({ onOpenNav }: { onOpenNav: () => void }) {
         setStreaming((s) => (s ?? "") + e.data.text);
         break;
       case "done":
+        // The reply is complete: the player can read and send again while mood and pictures are still decided.
         setStreaming(null);
+        setBusy(false);
         setGame((g) => g && { ...g, messages: [...g.messages, e.data] });
         break;
       case "mood":
@@ -83,6 +118,7 @@ export function ChatPage({ onOpenNav }: { onOpenNav: () => void }) {
   };
 
   const runTurn = async (path: string, body?: unknown) => {
+    const turn = ++turnRef.current;
     setBusy(true);
     setError(null);
     setStreaming("");
@@ -93,11 +129,13 @@ export function ChatPage({ onOpenNav }: { onOpenNav: () => void }) {
     } catch (e) {
       if (!(e instanceof DOMException && e.name === "AbortError")) setError(String(e));
     } finally {
-      setStreaming(null);
-      setBusy(false);
-      abortRef.current = null;
-      await reload().catch(() => {});
-      inputRef.current?.focus();
+      if (turn === turnRef.current) {
+        // Only the newest turn tidies up; an older stream that was still deciding on pictures must not undo a newer one.
+        setStreaming(null);
+        setBusy(false);
+        abortRef.current = null;
+        await reload().catch(() => {});
+      }
     }
   };
 
@@ -106,6 +144,8 @@ export function ChatPage({ onOpenNav }: { onOpenNav: () => void }) {
     if (!text || busy) return;
     setDraft("");
     setBeforeImprove(null);
+    stickRef.current = true;
+    setAtBottom(true);
     void runTurn(`/sessions/${id}/messages`, { content: text });
   };
 
@@ -183,7 +223,7 @@ export function ChatPage({ onOpenNav }: { onOpenNav: () => void }) {
           </div>
         </header>
 
-        <div className="messages" aria-live="polite">
+        <div className="messages" aria-live="polite" ref={listRef} onScroll={onScroll}>
           {imagesAfter(null).map((img) => (
             <SceneImageCard key={img.id} image={img} onReplace={replaceImage} />
           ))}
@@ -233,9 +273,14 @@ export function ChatPage({ onOpenNav }: { onOpenNav: () => void }) {
               </button>
             </div>
           )}
-          <div ref={bottomRef} />
         </div>
 
+        {!atBottom && (
+          <button type="button" className="jump" onClick={toBottom}>
+            <svg viewBox="0 0 24 24" aria-hidden><path d="M12 5v14M6 13l6 6 6-6" /></svg>
+            {streaming !== null ? t("chat.newText") : t("chat.latest")}
+          </button>
+        )}
         <form
           className="composer"
           onSubmit={(e) => {

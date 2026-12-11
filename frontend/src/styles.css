@@ -374,6 +374,17 @@ textarea.input { resize: vertical; }
 .continue-btn { align-self: center; }
 .error-box { display: flex; align-items: center; justify-content: space-between; gap: 10px; background: #3b1720; border: 1px solid #6b2635; color: #ffc4cd; padding: 10px 14px; border-radius: var(--r-md); }
 
+/* Shown when the reader scrolled up: the chat no longer jumps to the bottom on its own. */
+.jump {
+  position: absolute; left: 50%; bottom: 150px; transform: translateX(-50%); z-index: 5;
+  display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); color: var(--paper); font-size: 0.85rem;
+  background: color-mix(in srgb, var(--deep) 88%, transparent); backdrop-filter: blur(10px);
+  box-shadow: 0 10px 24px -10px rgba(0, 0, 0, 0.7);
+}
+.jump svg { width: 16px; height: 16px; color: var(--accent); }
+.jump:hover { background: var(--haze); }
+
 /* Composer: one glass bar floating over the stage. */
 .composer {
   display: flex; flex-direction: column; gap: 4px;
