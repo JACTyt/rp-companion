@@ -497,6 +497,7 @@ def test_negative_cannot_push_away_from_adults(client: TestClient) -> None:
     img = wait_images_done(client, game["id"])[-1]
     r = client.post(
         f"/api/images/{img['id']}/regenerate",
-        json={"prompt": "cafe", "negative": "blurry, adult, mature female, woman, tall, large breasts, old"},
+        json={"prompt": "cafe", "negative": "blurry, adult, mature female, woman, tall, large breasts, old, "
+              "mature_female, (adult:1.3), [Woman], grown-up, MILF, 30yo_man"},
     ).json()
     assert r["negative"] == f"blurry, {SAFETY_NEGATIVE}"
