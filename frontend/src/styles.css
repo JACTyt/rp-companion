@@ -399,6 +399,14 @@ textarea.input { resize: vertical; }
 .picture svg, .improve svg { width: 18px; height: 18px; color: var(--accent); }
 .improve svg { fill: currentColor; stroke: none; }
 .picture .spinner, .improve .spinner { width: 16px; height: 16px; }
+.picture { margin-right: -4px; }
+.shot-pick select {
+  appearance: none; height: 30px; padding: 0 26px 0 12px; border-radius: 999px; cursor: pointer;
+  border: 1px solid var(--line); color: var(--mist); font-size: 0.82rem;
+  background: transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a9a6bd' stroke-width='2'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E") no-repeat right 8px center / 12px;
+}
+.shot-pick select:hover, .shot-pick select:focus-visible { color: var(--paper); border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
+.shot-pick option { background: var(--deep); color: var(--paper); }
 .music { position: relative; display: flex; gap: 6px; }
 .volume-btn { padding: 7px 10px; }
 .volume-pop { position: absolute; top: calc(100% + 8px); right: 0; z-index: 30; background: var(--haze); border: 1px solid var(--line); border-radius: var(--r-md); padding: 12px 14px; box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35); }

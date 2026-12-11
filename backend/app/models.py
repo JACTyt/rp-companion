@@ -57,6 +57,7 @@ class Image(SQLModel, table=True):
     after_message_id: int | None = None
     kind: str = "scene"  # "portrait" | "scene"
     hint: str = ""  # scene description used to build the prompt when prompt is empty
+    shot: str = ""  # camera shot of a scene picture (images.SHOTS); empty lets the storyboard step choose
     prompt: str = ""
     negative: str = ""
     seed: int = 0

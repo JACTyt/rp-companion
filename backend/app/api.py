@@ -12,7 +12,7 @@ from .cards import EDITABLE_FIELDS, LANGUAGES, CardError, apply_edits, localize,
 from .config import config
 from .db import get_db
 from .engine import MOODS, SETUP_FIELDS, Engine, create_image, game_view, image_view, message_view, portrait_pending
-from .images import ImageService, compose_prompts, resolve_style
+from .images import DEFAULT_SHOT, SHOTS, ImageService, compose_prompts, resolve_style
 from .llm import LLM, LLMError
 from .models import GameSession, Image, Message, Scenario
 from .safety import SafetyError, check_user_image_prompt
@@ -399,6 +399,7 @@ async def summarize_now(session_id: int, db: Session = Depends(get_db), eng: Eng
 
 class SceneRequest(BaseModel):
     prompt: str | None = Field(default=None, max_length=2000)
+    shot: str | None = None  # one of images.SHOTS; empty lets the storyboard step choose
 
 
 @router.post("/sessions/{session_id}/images")
@@ -406,12 +407,14 @@ def request_scene(session_id: int, body: SceneRequest, db: Session = Depends(get
     game = _get_or_404(db, GameSession, session_id)
     sc = _get_or_404(db, Scenario, game.scenario_id)
     last = db.exec(select(Message).where(Message.session_id == session_id).order_by(col(Message.id).desc())).first()
+    shot = body.shot if body.shot in SHOTS else ""
     prompt = negative = ""
     if body.prompt:
-        prompt, negative = _checked_prompt(db, sc, body.prompt)
+        shot = shot or DEFAULT_SHOT  # a typed prompt skips the storyboard step, so it needs a framing
+        prompt, negative = _checked_prompt(db, sc, body.prompt, shot)
     if sc.reference_image_id is None and not portrait_pending(db, sc.id):
         svc.enqueue(create_image(db, sc, None, kind="portrait").id)  # type: ignore[arg-type]
-    img = create_image(db, sc, game, kind="scene", after_message_id=last.id if last else None, prompt=prompt, negative=negative)
+    img = create_image(db, sc, game, kind="scene", after_message_id=last.id if last else None, prompt=prompt, negative=negative, shot=shot)
     game.turns_since_image = 0
     db.add(game)
     db.commit()
@@ -419,7 +422,7 @@ def request_scene(session_id: int, body: SceneRequest, db: Session = Depends(get
     return image_view(img)
 
 
-def _checked_prompt(db: Session, sc: Scenario, prompt: str) -> tuple[str, str]:
+def _checked_prompt(db: Session, sc: Scenario, prompt: str, shot: str | None) -> tuple[str, str]:
     try:
         check_user_image_prompt(prompt)
     except SafetyError as e:
@@ -427,7 +430,7 @@ def _checked_prompt(db: Session, sc: Scenario, prompt: str) -> tuple[str, str]:
     settings = get_settings(db)
     style = resolve_style(settings["style"], sc.card["data"]["extensions"]["rp_companion"]["appearance"].get("style"))
     # The user edits only the scene part; safety and style tags are re-applied, the negative prompt is fixed.
-    return compose_prompts("", prompt, style, settings["nsfw"])
+    return compose_prompts("", prompt, style, settings["nsfw"], shot=shot)
 
 
 @router.get("/images/{image_id}")
@@ -456,11 +459,13 @@ def regenerate_image(image_id: int, body: RegenerateImage, db: Session = Depends
     old = _get_or_404(db, Image, image_id)
     sc = _get_or_404(db, Scenario, old.scenario_id)
     if body.prompt:
-        prompt, negative = _checked_prompt(db, sc, body.prompt)
+        prompt, negative = _checked_prompt(db, sc, body.prompt, (old.shot or DEFAULT_SHOT) if old.kind == "scene" else None)
     else:
         prompt, negative = old.prompt, old.negative
     game = db.get(GameSession, old.session_id) if old.session_id else None
-    img = create_image(db, sc, game, kind=old.kind, hint=old.hint, after_message_id=old.after_message_id, prompt=prompt, negative=negative)
+    img = create_image(
+        db, sc, game, kind=old.kind, hint=old.hint, after_message_id=old.after_message_id, prompt=prompt, negative=negative, shot=old.shot,
+    )
     if old.status in ("done", "failed"):
         if old.filename:
             (config.images_dir / old.filename).unlink(missing_ok=True)

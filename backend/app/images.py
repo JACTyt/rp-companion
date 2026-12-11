@@ -19,7 +19,7 @@ from sqlmodel import select
 from . import db as dbmod
 from .cards import localize
 from .config import config
-from .llm import LLM, LLMError, unload_ollama_model
+from .llm import LLM, LLMError, parse_json_object, unload_ollama_model
 from .models import GameSession, Image, Message, Scenario
 from .prompt import format_transcript
 from .safety import NSFW_NEGATIVE, SAFETY_NEGATIVE, SAFETY_POSITIVE, sanitize_image_prompt
@@ -45,6 +45,32 @@ PORTRAIT_SIZE = (832, 1216)
 SCENE_SIZE = (1216, 832)
 PORTRAIT_HINT = "portrait, upper body, looking at viewer, soft lighting, simple background, neutral expression"
 
+# Camera shots for scene pictures. Each has its own SDXL-native size and framing tags; "place" shows no one,
+# so it skips the character's appearance and the face reference.
+SHOTS: dict[str, dict[str, Any]] = {
+    "selfie": {"size": (832, 1216), "tags": "selfie, holding phone, arm up, looking at viewer, upper body, from above", "character": True},
+    "closeup": {"size": (896, 1152), "tags": "close-up, face focus, upper body", "character": True},
+    "medium": {"size": (1216, 832), "tags": "cowboy shot, detailed background", "character": True},
+    "full": {"size": (832, 1216), "tags": "full body, detailed background", "character": True},
+    "wide": {"size": (1344, 768), "tags": "wide shot, from a distance, scenery, detailed background", "character": True},
+    "place": {"size": (1344, 768), "tags": "scenery, no humans, detailed background, establishing shot", "character": False},
+}
+DEFAULT_SHOT = "medium"
+# SDXL anime checkpoints like to tile several frames into one picture; keep every scene a single shot.
+SINGLE_FRAME_NEGATIVE = (
+    "multiple views, comic, 4koma, manga panels, panels, collage, split screen, grid, border, frame, inset, "
+    "multiple angles, reference sheet, character sheet, speech bubble"
+)
+NO_PEOPLE_NEGATIVE = "1girl, 1boy, person, people, human, character, face"
+
+
+def shot_of(name: str | None) -> str:
+    return name if name in SHOTS else DEFAULT_SHOT
+
+
+def image_size(kind: str, shot: str | None) -> tuple[int, int]:
+    return PORTRAIT_SIZE if kind == "portrait" else SHOTS[shot_of(shot)]["size"]
+
 
 def resolve_style(setting_style: str, scenario_style: str | None) -> str:
     if setting_style in STYLE_PRESETS:
@@ -52,9 +78,24 @@ def resolve_style(setting_style: str, scenario_style: str | None) -> str:
     return scenario_style if scenario_style in STYLE_PRESETS else "anime"
 
 
-def compose_prompts(appearance_tags: str, scene_tags: str, style: str, nsfw: bool) -> tuple[str, str]:
+def compose_prompts(appearance_tags: str, scene_tags: str, style: str, nsfw: bool, shot: str | None = None) -> tuple[str, str]:
+    """Build positive/negative prompts. Order matters to SDXL: quality, framing, who, then the moment.
+
+    `shot` is set for scene pictures only; portraits keep their own framing hint.
+    """
     preset = STYLE_PRESETS[style]
-    parts = [SAFETY_POSITIVE, preset["positive"], appearance_tags, sanitize_image_prompt(scene_tags)]
+    extra_negative: list[str] = []
+    framing: list[str] = []
+    if shot is not None:
+        spec = SHOTS[shot_of(shot)]
+        framing = [spec["tags"]]
+        extra_negative.append(SINGLE_FRAME_NEGATIVE)
+        if spec["character"]:
+            framing.append("solo")
+        else:
+            appearance_tags = ""
+            extra_negative.append(NO_PEOPLE_NEGATIVE)
+    parts = [SAFETY_POSITIVE, preset["positive"], *framing, appearance_tags, sanitize_image_prompt(scene_tags)]
     seen: set[str] = set()
     tags: list[str] = []
     for tag in ",".join(parts).split(","):
@@ -63,7 +104,7 @@ def compose_prompts(appearance_tags: str, scene_tags: str, style: str, nsfw: boo
             seen.add(tag.lower())
             tags.append(tag)
     positive = ", ".join(tags)
-    negative = ", ".join([preset["negative"], SAFETY_NEGATIVE, *([] if nsfw else [NSFW_NEGATIVE])])
+    negative = ", ".join([preset["negative"], *extra_negative, SAFETY_NEGATIVE, *([] if nsfw else [NSFW_NEGATIVE])])
     return positive, negative
 
 
@@ -257,10 +298,12 @@ class ImageService:
             finally:
                 self.queue.task_done()
 
-    async def _scene_tags(self, img: Image, view: dict[str, Any], settings: dict[str, Any], style: str) -> str:
+    async def _scene_plan(self, img: Image, view: dict[str, Any], settings: dict[str, Any], style: str) -> tuple[str, str]:
+        """Pick a camera shot for this moment and describe it. Returns (shot, tags)."""
         if img.kind == "portrait":
-            return PORTRAIT_HINT
-        transcript = ""
+            return "", PORTRAIT_HINT
+        transcript, previous_shot = "", ""
+        name = view["name"]
         player = view["player_role"].get("default_name", "the player")
         if img.session_id:
             with dbmod.new_session() as db:
@@ -269,26 +312,60 @@ class ImageService:
                 q = select(Message).where(Message.session_id == img.session_id)
                 if img.after_message_id:
                     q = q.where(Message.id <= img.after_message_id)
-                msgs = db.exec(q.order_by(Message.id.desc()).limit(4)).all()  # type: ignore[union-attr]
-            transcript = format_transcript([(m.role, m.content) for m in reversed(msgs)], view["name"], player)
+                msgs = db.exec(q.order_by(Message.id.desc()).limit(6)).all()  # type: ignore[union-attr]
+                prev = db.exec(
+                    select(Image).where(Image.session_id == img.session_id, Image.kind == "scene", Image.id != img.id, Image.shot != "")
+                    .order_by(Image.id.desc())  # type: ignore[union-attr]
+                ).first()
+                previous_shot = prev.shot if prev else ""
+            transcript = format_transcript([(m.role, m.content) for m in reversed(msgs)], name, player)
+        if img.shot in SHOTS:
+            shots_rule = f'The shot is fixed: "{img.shot}".'
+        else:
+            shots_rule = (
+                "Pick the shot that tells this moment best:\n"
+                f"- selfie: {name} takes a photo of themself or sends a selfie\n"
+                f"- closeup: a face and emotion moment: a confession, a whisper, tears, a kiss, a tense stare\n"
+                f"- medium: {name} doing something in the place, waist up, the surroundings visible\n"
+                f"- full: the whole figure matters: an outfit, walking, dancing, fighting, lying down\n"
+                f"- wide: {name} small in a big place: arriving somewhere new, a landscape, a crowd\n"
+                f"- place: only the place, nobody in it: a new location is described, {name} is not there, "
+                "or a room or object matters more than the people\n"
+                + (f'The previous picture was "{previous_shot}"; prefer a different shot unless the moment clearly calls for it.\n' if previous_shot else "")
+            )
         tag_style = "Danbooru-style tags" if style == "anime" else "short comma-separated phrases"
         messages = [
-            {"role": "system", "content": "You turn roleplay scenes into Stable Diffusion prompts. "
-             f"Reply with {tag_style} in English only. No sentences, no explanations."},
+            {"role": "system", "content": "You are a storyboard artist for an illustrated roleplay. You choose the camera shot for one "
+             "picture and write its Stable Diffusion prompt. Reply with a single JSON object only."},
             {"role": "user", "content": (
-                f"Character: {view['name']}. Fixed appearance (do not repeat): {view['appearance'].get('tags', '')}\n"
-                f"Scene hint: {img.hint or '-'}\n"
-                f"Recent story:\n{transcript or '-'}\n\n"
-                f"Write 10-25 tags describing {view['name']} in the current moment: location, lighting, clothing, "
-                f"pose, emotion, camera angle. Show only {view['name']}, not {player}."
+                f"Character: {name}. Fixed appearance, already in the prompt (do not repeat it): {view['appearance'].get('tags', '') or '-'}\n"
+                f"Story setting: {view.get('scenario', '')[:400] or '-'}\n"
+                f"Scene note: {img.hint or '-'}\n"
+                f"Recent story (the LAST message is the moment to draw):\n{transcript or '-'}\n\n"
+                f"{shots_rule}\n"
+                "Reply as JSON:\n"
+                '{"shot": "selfie|closeup|medium|full|wide|place", '
+                f'"tags": "12-25 English {tag_style} for exactly this moment, most important first. '
+                f"With {name} in frame: what {name} is doing, pose, facial expression, gaze, hands and held objects, "
+                "clothing only if it differs from the usual look; then the place, furniture and objects, time of day, lighting, weather. "
+                f"For place: the room or landscape, notable objects, time of day, lighting, atmosphere. "
+                f"Draw only what the story says is there now. Never draw {player}; use pov if {player}'s presence matters, "
+                'for example pov, hand holding."}'
             )},
         ]
         try:
-            tags = await self.llm.complete(settings["llm_model"], messages, max_tokens=150, temperature=0.3)
+            raw = await self.llm.complete(settings["llm_model"], messages, max_tokens=220, temperature=0.4)
         except LLMError as e:
-            log.warning("Tag generation failed, using hint: %s", e)
-            tags = img.hint
-        return " ".join(tags.replace("\n", ", ").split())
+            log.warning("Scene planning failed, using hint: %s", e)
+            return shot_of(img.shot), img.hint
+        plan = parse_json_object(raw)
+        if plan:
+            shot, tags = str(plan.get("shot") or ""), str(plan.get("tags") or "")
+        else:
+            shot, tags = "", raw  # a model that ignored the JSON format still gave usable tags
+        shot = img.shot if img.shot in SHOTS else shot_of(shot.strip().lower())
+        tags = " ".join(tags.replace("\n", ", ").split()) or img.hint
+        return shot, tags
 
     async def process(self, image_id: int) -> None:
         with dbmod.new_session() as db:
@@ -308,15 +385,20 @@ class ImageService:
 
         style = img.style
         if not img.prompt:
-            tags = await self._scene_tags(img, view, settings, style)
-            img.prompt, img.negative = compose_prompts(view["appearance"].get("tags", ""), tags, style, settings["nsfw"])
+            shot, tags = await self._scene_plan(img, view, settings, style)
+            if img.kind == "scene":
+                img.shot = shot
+            img.prompt, img.negative = compose_prompts(
+                view["appearance"].get("tags", ""), tags, style, settings["nsfw"], shot=img.shot if img.kind == "scene" else None
+            )
 
         if settings["unload_llm_for_images"]:
             await unload_ollama_model(config.ollama_url, settings["llm_model"])
 
         preset = STYLE_PRESETS[style]
-        use_ref = img.kind == "scene" and ref is not None and ref.filename and (config.images_dir / ref.filename).exists()
-        width, height = PORTRAIT_SIZE if img.kind == "portrait" else SCENE_SIZE
+        shows_character = img.kind == "portrait" or SHOTS[shot_of(img.shot)]["character"]
+        use_ref = img.kind == "scene" and shows_character and ref is not None and ref.filename and (config.images_dir / ref.filename).exists()
+        width, height = image_size(img.kind, img.shot)
         values: dict[str, Any] = {
             "POSITIVE": img.prompt, "NEGATIVE": img.negative, "SEED": img.seed,
             "CHECKPOINT": settings[f"checkpoint_{style}"], "WIDTH": width, "HEIGHT": height,
@@ -348,7 +430,7 @@ class ImageService:
             if row is None:  # deleted while generating
                 path.unlink(missing_ok=True)
                 return
-            row.prompt, row.negative = img.prompt, img.negative
+            row.prompt, row.negative, row.shot = img.prompt, img.negative, img.shot
             row.status, row.filename, row.blurred, row.error = "done", filename, blurred, None
             db.add(row)
             if row.kind == "portrait" and not blurred:

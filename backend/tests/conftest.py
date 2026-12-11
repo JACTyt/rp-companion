@@ -20,6 +20,7 @@ class FakeLLM:
         self.reply = "*Mira glances up.* Fine. Sit down."
         self.new_scene = False
         self.mood = "romantic"
+        self.shot = "medium"
         self.calls: list[list[dict[str, str]]] = []
 
     async def stream_chat(self, model: str, messages: list[dict[str, str]], **_: Any) -> AsyncIterator[str]:
@@ -30,6 +31,8 @@ class FakeLLM:
     async def complete(self, model: str, messages: list[dict[str, str]], **_: Any) -> str:
         self.calls.append(messages)
         system = messages[0]["content"]
+        if "storyboard artist" in system:
+            return json.dumps({"shot": self.shot, "tags": "cafe interior, night, rain, warm light"})
         if "story analyst" in system:
             return json.dumps({"new_scene": self.new_scene, "mood": self.mood, "scene": "at the counter, smiling"})
         if "editor for a roleplay" in system:

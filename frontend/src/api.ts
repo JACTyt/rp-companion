@@ -62,9 +62,13 @@ export interface Message {
   created_at: string;
 }
 
+export const SHOTS = ["selfie", "closeup", "medium", "full", "wide", "place"] as const;
+export type Shot = (typeof SHOTS)[number];
+
 export interface SceneImage {
   id: number;
   kind: "portrait" | "scene";
+  shot: Shot | "";
   status: "queued" | "running" | "done" | "failed";
   error: string | null;
   prompt: string;
@@ -186,7 +190,7 @@ export const api = {
   improve: (id: number, text: string) => request<{ text: string }>(`/sessions/${id}/improve`, json("POST", { text })),
   music: () => request<MusicLibrary>("/music"),
 
-  requestScene: (sessionId: number, prompt?: string) => request<SceneImage>(`/sessions/${sessionId}/images`, json("POST", { prompt })),
+  requestScene: (sessionId: number, shot?: Shot) => request<SceneImage>(`/sessions/${sessionId}/images`, json("POST", { shot })),
   image: (id: number) => request<SceneImage>(`/images/${id}`),
   regenerateImage: (id: number, prompt?: string) => request<SceneImage>(`/images/${id}/regenerate`, json("POST", { prompt })),
 

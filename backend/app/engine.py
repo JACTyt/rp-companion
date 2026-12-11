@@ -65,7 +65,7 @@ def message_view(m: Message) -> dict[str, Any]:
 def image_view(img: Image) -> dict[str, Any]:
     return {
         "id": img.id, "kind": img.kind, "status": img.status, "error": img.error, "prompt": img.prompt,
-        "negative": img.negative, "blurred": img.blurred, "after_message_id": img.after_message_id,
+        "negative": img.negative, "shot": img.shot, "blurred": img.blurred, "after_message_id": img.after_message_id,
         "session_id": img.session_id, "url": f"/api/images/{img.id}/file" if img.status == "done" else None,
         "created_at": img.created_at.isoformat(),
     }
@@ -73,13 +73,13 @@ def image_view(img: Image) -> dict[str, Any]:
 
 def create_image(
     db: Session, scenario: Scenario, game: GameSession | None, *, kind: str, hint: str = "",
-    after_message_id: int | None = None, prompt: str = "", negative: str = "", seed: int | None = None,
+    after_message_id: int | None = None, prompt: str = "", negative: str = "", seed: int | None = None, shot: str = "",
 ) -> Image:
     settings = get_settings(db)
     style = resolve_style(settings["style"], (scenario.card["data"]["extensions"]["rp_companion"].get("appearance") or {}).get("style"))
     img = Image(
         scenario_id=scenario.id, session_id=game.id if game else None, after_message_id=after_message_id,
-        kind=kind, hint=hint, prompt=prompt, negative=negative, seed=seed or new_seed(), style=style,
+        kind=kind, hint=hint, prompt=prompt, negative=negative, seed=seed or new_seed(), style=style, shot=shot,
     )
     db.add(img)
     db.commit()

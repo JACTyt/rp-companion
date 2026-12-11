@@ -291,3 +291,57 @@ def test_chat_follows_app_language_without_rewriting_history(client: TestClient,
     after = client.get(f"/api/sessions/{game['id']}").json()
     assert after["messages"][0]["content"] == opening  # history keeps its language
     assert after["language"] == "uk"
+
+
+def _latent_size(workflow: dict) -> tuple[int, int]:
+    node = next(n for n in workflow.values() if n["class_type"] == "EmptyLatentImage")
+    return node["inputs"]["width"], node["inputs"]["height"]
+
+
+def test_scene_shot_sets_size_framing_and_reference(client: TestClient, fake_llm: FakeLLM, fake_comfy: FakeComfy) -> None:
+    game = start(client)
+    wait_images_done(client, game["id"])  # portrait + opening scene
+
+    fake_llm.shot = "selfie"
+    client.post(f"/api/sessions/{game['id']}/images", json={})
+    img = wait_images_done(client, game["id"])[-1]
+    assert img["shot"] == "selfie" and "selfie" in img["prompt"] and "solo" in img["prompt"]
+    assert "multiple views" in img["negative"] and "comic" in img["negative"]
+    assert _latent_size(fake_comfy.workflows[-1]) == (832, 1216)
+    assert any(n["class_type"] == "IPAdapter" for n in fake_comfy.workflows[-1].values())
+
+    # The storyboard prompt offers the shots and asks for variety after a previous picture.
+    board = next(c for c in reversed(fake_llm.calls) if "storyboard artist" in c[0]["content"])
+    assert "selfie:" in board[1]["content"] and "place:" in board[1]["content"]
+
+    fake_llm.shot = "place"
+    client.post(f"/api/sessions/{game['id']}/images", json={})
+    img = wait_images_done(client, game["id"])[-1]
+    assert img["shot"] == "place" and "no humans" in img["prompt"] and "1girl" in img["negative"]
+    assert _latent_size(fake_comfy.workflows[-1]) == (1344, 768)
+    assert not any(n["class_type"] == "IPAdapter" for n in fake_comfy.workflows[-1].values())  # nobody to keep the face of
+
+    # A shot picked by the player wins over the model's choice and survives regeneration.
+    fake_llm.shot = "wide"
+    client.post(f"/api/sessions/{game['id']}/images", json={"shot": "closeup"})
+    img = wait_images_done(client, game["id"])[-1]
+    assert img["shot"] == "closeup" and _latent_size(fake_comfy.workflows[-1]) == (896, 1152)
+    again = client.post(f"/api/images/{img['id']}/regenerate", json={}).json()
+    assert again["shot"] == "closeup"
+
+
+def test_unstructured_storyboard_reply_still_draws(client: TestClient, fake_llm: FakeLLM, fake_comfy: FakeComfy, monkeypatch) -> None:  # noqa: ANN001
+    game = start(client)
+    wait_images_done(client, game["id"])
+    original = fake_llm.complete
+
+    async def plain(model, messages, **kw):  # noqa: ANN001, ANN202
+        if "storyboard artist" in messages[0]["content"]:
+            return "rooftop, sunset, wind"
+        return await original(model, messages, **kw)
+
+    monkeypatch.setattr(fake_llm, "complete", plain)
+    client.post(f"/api/sessions/{game['id']}/images", json={})
+    img = wait_images_done(client, game["id"])[-1]
+    assert img["shot"] == "medium" and "rooftop" in img["prompt"]
+    assert _latent_size(fake_comfy.workflows[-1]) == (1216, 832)

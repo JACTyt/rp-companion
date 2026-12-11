@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { api, streamTurn, type GameState, type Message, type Mood, type SceneImage, type TurnEvent } from "../api";
+import { api, SHOTS, streamTurn, type GameState, type Shot, type Message, type Mood, type SceneImage, type TurnEvent } from "../api";
 import { MemoryPanel } from "../components/MemoryPanel";
 import { SceneImageCard } from "../components/SceneImageCard";
 import { ConfirmDialog, Portrait, RichText, Spinner } from "../components/ui";
@@ -40,6 +40,7 @@ export function ChatPage({ onOpenNav }: { onOpenNav: () => void }) {
   const [confirmDelete, setConfirmDelete] = useState<number | null>(null);
   const [improving, setImproving] = useState(false);
   const [beforeImprove, setBeforeImprove] = useState<string | null>(null);
+  const [shot, setShot] = useState<Shot | "">("");
   const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -136,7 +137,7 @@ export function ChatPage({ onOpenNav }: { onOpenNav: () => void }) {
 
   const showScene = async () => {
     try {
-      const img = await api.requestScene(id);
+      const img = await api.requestScene(id, shot || undefined);
       setGame((g) => g && { ...g, images: [...g.images, img] });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -274,6 +275,17 @@ export function ChatPage({ onOpenNav }: { onOpenNav: () => void }) {
             )}
             <span>{t("chat.showScene")}</span>
           </button>
+          <label className="shot-pick" title={t("shot.label")}>
+            <span className="sr-only">{t("shot.label")}</span>
+            <select value={shot} onChange={(e) => setShot(e.target.value as Shot | "")}>
+              <option value="">{t("shot.auto")}</option>
+              {SHOTS.map((s) => (
+                <option key={s} value={s}>
+                  {t(`shot.${s}`)}
+                </option>
+              ))}
+            </select>
+          </label>
           <button
             type="button"
             className="improve"
