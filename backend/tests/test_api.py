@@ -488,3 +488,15 @@ def test_safety_negative_comes_from_its_file() -> None:
 
     listed = [ln.strip() for ln in SAFETY_NEGATIVE_FILE.read_text(encoding="utf-8").splitlines() if ln.strip() and not ln.startswith("#")]
     assert listed and SAFETY_NEGATIVE.split(", ") == listed
+
+
+def test_negative_cannot_push_away_from_adults(client: TestClient) -> None:
+    from app.safety import SAFETY_NEGATIVE
+
+    game = start(client)
+    img = wait_images_done(client, game["id"])[-1]
+    r = client.post(
+        f"/api/images/{img['id']}/regenerate",
+        json={"prompt": "cafe", "negative": "blurry, adult, mature female, woman, tall, large breasts, old"},
+    ).json()
+    assert r["negative"] == f"blurry, {SAFETY_NEGATIVE}"

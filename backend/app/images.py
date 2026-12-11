@@ -111,9 +111,18 @@ def split_negative(negative: str) -> tuple[str, str]:
     return ", ".join(editable), SAFETY_NEGATIVE
 
 
+# Putting "adult" or "mature woman" into the negative prompt would push pictures away from adults and undo the
+# locked tags from the other side, so such tags are dropped from the player's negative.
+_ADULT_SIGNAL_TAG = re.compile(
+    r"\b(?:adults?|mature|grown[- ]?ups?|grown|woman|women|man|men|lady|ladies|milf|aged|older|old|elderly|"
+    r"middle[- ]aged|curvy|voluptuous|large breasts|huge breasts|tall)\b",
+    re.IGNORECASE,
+)
+
+
 def with_locked_negative(editable: str) -> str:
     """The player's negative prompt plus the adults-only tags, which are always added."""
-    kept = [t for t in _tags(editable) if t.lower() not in _SAFETY_TAGS]
+    kept = [t for t in _tags(editable) if t.lower() not in _SAFETY_TAGS and not _ADULT_SIGNAL_TAG.search(t)]
     return ", ".join([*kept, SAFETY_NEGATIVE])
 
 
