@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError, type GalleryImage, type ScenarioDetail, type StoryField } from "../api";
 import { useApp } from "../app-context";
-import { ConfirmDialog, RichText, Spinner } from "../components/ui";
+import { AutoTextarea, ConfirmDialog, RichText, Spinner } from "../components/ui";
 import { LANGUAGE_NAMES, tagLabel, useI18n } from "../i18n";
 
 type Tab = "story" | "saves" | "gallery";
@@ -155,7 +155,7 @@ export function ScenarioPage() {
                   {rows === 1 ? (
                     <input className="input" value={draft[key]} maxLength={80} onChange={(e) => setDraft({ ...draft, [key]: e.target.value })} />
                   ) : (
-                    <textarea className="input" rows={rows} value={draft[key]} onChange={(e) => setDraft({ ...draft, [key]: e.target.value })} />
+                    <AutoTextarea className="input" rows={rows} value={draft[key]} onChange={(e) => setDraft({ ...draft, [key]: e.target.value })} />
                   )}
                 </label>
               ))}

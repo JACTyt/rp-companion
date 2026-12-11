@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, ApiError, type SceneImage } from "../api";
 import { useI18n } from "../i18n";
-import { Modal, Spinner } from "./ui";
+import { AutoTextarea, Modal, Spinner } from "./ui";
 
 const POLL_MS = 2000;
 
@@ -93,7 +93,7 @@ export function SceneImageCard({ image, onReplace }: { image: SceneImage; onRepl
       {editing && (
         <Modal title={t("img.prompt")} onClose={() => setEditing(false)} wide>
           <p className="muted small">{t("img.promptHint")}</p>
-          <textarea className="input mono" rows={6} value={prompt} onChange={(e) => setPrompt(e.target.value)} autoFocus />
+          <AutoTextarea className="input mono" rows={4} value={prompt} onChange={(e) => setPrompt(e.target.value)} autoFocus />
           <label className="field">
             <span>{t("img.model")}</span>
             <select className="input" value={checkpoint} onChange={(e) => setCheckpoint(e.target.value)}>
@@ -108,7 +108,7 @@ export function SceneImageCard({ image, onReplace }: { image: SceneImage; onRepl
           </label>
           <label className="field">
             <span>{t("img.negative")}</span>
-            <textarea className="input mono" rows={4} value={negative} onChange={(e) => setNegative(e.target.value)} />
+            <AutoTextarea className="input mono" rows={3} value={negative} onChange={(e) => setNegative(e.target.value)} />
           </label>
           {img.negative_locked && (
             <div className="field locked-negative">

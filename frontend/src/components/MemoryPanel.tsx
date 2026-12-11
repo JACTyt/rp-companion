@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, type ChatSetup, type Memory } from "../api";
 import { useI18n } from "../i18n";
-import { Spinner } from "./ui";
+import { AutoTextarea, Spinner } from "./ui";
 
 type PanelTab = "setup" | "memory";
 
@@ -86,9 +86,9 @@ function SetupForm({ sessionId, setup, onSaved }: { sessionId: number; setup: Ch
               </button>
             )}
           </span>
-          <textarea
+          <AutoTextarea
             className="input"
-            rows={f === "personality" ? 3 : 7}
+            rows={f === "personality" ? 2 : 3}
             value={draft[f]}
             onChange={(e) => setDraft({ ...draft, [f]: e.target.value })}
           />
@@ -140,7 +140,7 @@ function MemoryForm({ sessionId, memory, onSaved }: { sessionId: number; memory:
       <p className="muted small">{t("mem.hint")}</p>
       <label className="field">
         <span>{t("mem.summary")}</span>
-        <textarea className="input" rows={8} value={summary} onChange={(e) => setSummary(e.target.value)} />
+        <AutoTextarea className="input" rows={3} value={summary} onChange={(e) => setSummary(e.target.value)} />
       </label>
       <div className="field">
         <span>{t("mem.facts")}</span>

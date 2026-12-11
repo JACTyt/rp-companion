@@ -3,7 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { api, SHOTS, streamTurn, type GameState, type Shot, type Message, type Mood, type SceneImage, type TurnEvent } from "../api";
 import { MemoryPanel } from "../components/MemoryPanel";
 import { SceneImageCard } from "../components/SceneImageCard";
-import { ConfirmDialog, Portrait, RichText, Spinner } from "../components/ui";
+import { AutoTextarea, ConfirmDialog, Portrait, RichText, Spinner } from "../components/ui";
 import { useI18n } from "../i18n";
 import { music } from "../music";
 
@@ -500,7 +500,7 @@ function MessageBubble(props: {
         {m.role === "assistant" && <span className="speaker">{props.name}</span>}
         {editing !== null ? (
           <div className="stack">
-            <textarea className="input" rows={5} value={editing} onChange={(e) => props.onEdit(e.target.value)} autoFocus />
+            <AutoTextarea className="input" rows={3} value={editing} onChange={(e) => props.onEdit(e.target.value)} autoFocus />
             <div className="row end">
               <button className="btn ghost sm" onClick={props.onCancelEdit}>
                 {t("chat.cancel")}

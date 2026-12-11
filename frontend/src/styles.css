@@ -218,6 +218,7 @@ input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 16p
 input[type="range"]::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; background: var(--paper); border: 3px solid var(--accent); }
 input[type="range"]:hover::-webkit-slider-thumb { transform: scale(1.15); }
 textarea.input { resize: vertical; }
+textarea.autosize { overflow: hidden; resize: none; min-height: 3lh; }
 .field { display: flex; flex-direction: column; gap: 6px; }
 .field > span { font-size: 0.88rem; color: var(--mist); }
 .field small { color: var(--mist); font-size: 0.82rem; }
@@ -407,6 +408,7 @@ textarea.input { resize: vertical; }
 @keyframes stage-in { from { opacity: 0; } }
 
 .chat-head {
+  position: relative; z-index: 20; /* its backdrop-filter is a stacking context: lift it so the volume popover stays on top */
   display: flex; align-items: center; gap: 12px; padding: 10px 22px;
   border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
   background: color-mix(in srgb, var(--night) 55%, transparent); backdrop-filter: blur(14px);
