@@ -5,6 +5,7 @@ import copy
 import json
 import logging
 import random
+import re
 import time
 import uuid
 from functools import lru_cache
@@ -62,6 +63,12 @@ SINGLE_FRAME_NEGATIVE = (
     "multiple angles, reference sheet, character sheet, speech bubble"
 )
 NO_PEOPLE_NEGATIVE = "1girl, 1boy, person, people, human, character, face"
+_PERSON_TAG = re.compile(
+    r"\b(?:\d+\s*(?:girls?|boys?|others?)|solo|girls?|boys?|woman|women|man|men|person|people|looking at viewer|"
+    r"standing|sitting|leaning|kneeling|lying|posing|smil\w*|blush\w*|gaz\w*|hair|eyes|face|expression|holding|wearing|"
+    r"apron|dress|shirt|pov)\b",
+    re.IGNORECASE,
+)
 
 
 def shot_of(name: str | None) -> str:
@@ -95,6 +102,8 @@ def compose_prompts(appearance_tags: str, scene_tags: str, style: str, nsfw: boo
         else:
             appearance_tags = ""
             extra_negative.append(NO_PEOPLE_NEGATIVE)
+            # The storyboard model sometimes still lists the character; a place picture has nobody in it.
+            scene_tags = ",".join(t for t in scene_tags.split(",") if not _PERSON_TAG.search(t.replace("_", " ")))
     parts = [SAFETY_POSITIVE, preset["positive"], *framing, appearance_tags, sanitize_image_prompt(scene_tags)]
     seen: set[str] = set()
     tags: list[str] = []

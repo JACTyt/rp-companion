@@ -4,6 +4,7 @@ import json
 import logging
 import re
 from collections.abc import AsyncIterator
+from dataclasses import dataclass
 from typing import Any, Protocol
 
 import httpx
@@ -15,6 +16,16 @@ class LLMError(RuntimeError):
     pass
 
 
+class ToolsUnsupported(LLMError):
+    """The server or the model does not accept function tools."""
+
+
+@dataclass
+class ToolCall:
+    name: str
+    arguments: dict[str, Any]
+
+
 class LLM(Protocol):
     def stream_chat(
         self, model: str, messages: list[dict[str, str]], *, stop: list[str], max_tokens: int, temperature: float
@@ -24,6 +35,11 @@ class LLM(Protocol):
         self, model: str, messages: list[dict[str, str]], *, max_tokens: int = 400, temperature: float = 0.2,
         json_mode: bool = False,
     ) -> str: ...
+
+    async def complete_tools(
+        self, model: str, messages: list[dict[str, str]], tools: list[dict[str, Any]], *, max_tokens: int = 300,
+        temperature: float = 0.2,
+    ) -> tuple[str, list[ToolCall]]: ...
 
     async def list_models(self) -> list[str]: ...
 
@@ -89,6 +105,42 @@ class OpenAICompatLLM:
             return resp.json()["choices"][0]["message"]["content"] or ""
         except (KeyError, IndexError, ValueError) as e:
             raise LLMError(f"Unexpected LLM response: {resp.text[:300]}") from e
+
+    async def complete_tools(
+        self, model: str, messages: list[dict[str, str]], tools: list[dict[str, Any]], *, max_tokens: int = 300,
+        temperature: float = 0.2,
+    ) -> tuple[str, list[ToolCall]]:
+        """One non-streaming call with function tools. Returns the text and the tool calls the model made.
+
+        Raises ToolsUnsupported when the server or model rejects tools, so callers can fall back.
+        """
+        body: dict[str, Any] = {
+            "model": model, "messages": messages, "tools": tools, "stream": False,
+            "max_tokens": max_tokens, "temperature": temperature, **self.extra,
+        }
+        try:
+            resp = await self._client.post(f"{self.base_url}/chat/completions", json=body)
+        except httpx.HTTPError as e:
+            raise LLMError(f"Cannot reach LLM server at {self.base_url}: {e}") from e
+        if resp.status_code >= 400:
+            if "tool" in resp.text.lower():
+                raise ToolsUnsupported(f"Model does not support tools: {resp.text[:200]}")
+            raise LLMError(f"LLM server returned {resp.status_code}: {resp.text[:300]}")
+        try:
+            msg = resp.json()["choices"][0]["message"]
+        except (KeyError, IndexError, ValueError) as e:
+            raise LLMError(f"Unexpected LLM response: {resp.text[:300]}") from e
+        calls: list[ToolCall] = []
+        for call in msg.get("tool_calls") or []:
+            fn = call.get("function") or {}
+            args = fn.get("arguments")
+            if isinstance(args, str):
+                try:
+                    args = json.loads(args or "{}")
+                except ValueError:
+                    args = {}
+            calls.append(ToolCall(name=str(fn.get("name") or ""), arguments=args if isinstance(args, dict) else {}))
+        return msg.get("content") or "", calls
 
     async def list_models(self) -> list[str]:
         try:

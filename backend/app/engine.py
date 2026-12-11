@@ -10,16 +10,34 @@ from sqlmodel import Session, col, select
 from . import db as dbmod
 from .cards import LANGUAGES, apply_macros, localize
 from .config import config
-from .images import ImageService, new_seed, resolve_style
-from .llm import LLM, LLMError, parse_json_object
+from .images import SHOTS, ImageService, new_seed, resolve_style
+from .llm import LLM, LLMError, ToolsUnsupported, parse_json_object
 from .models import GameSession, Image, Message, Scenario, now
 from .prompt import build_messages, clean_reply, format_transcript, stop_strings
 from .settings_store import get_settings
 
 log = logging.getLogger(__name__)
 
-MIN_TURNS_BETWEEN_AUTO_IMAGES = 3  # a new scene gets a picture once this many turns passed since the last one
+MIN_TURNS_BETWEEN_AUTO_IMAGES = 3  # without tool support: a new scene gets a picture once this many turns passed
+MIN_TURNS_BETWEEN_ASKED_IMAGES = 2  # the model may ask for a picture (show_picture tool) this often at most
 MAX_TURNS_WITHOUT_IMAGE = 8  # long scenes still get a picture this often
+
+# The tool the model calls when the latest moment deserves an illustration.
+PICTURE_TOOL: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "show_picture",
+        "description": "Illustrate the current moment of the story with a picture.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "moment": {"type": "string", "description": "What the picture shows, one English sentence."},
+                "shot": {"type": "string", "enum": list(SHOTS), "description": "Suggested camera shot."},
+            },
+            "required": ["moment"],
+        },
+    },
+}
 SUMMARY_EVERY = 20  # summarize once this many messages sit outside the recent window
 KEEP_RECENT = 12  # messages never folded into the summary
 MAX_FACTS = 40
@@ -203,6 +221,10 @@ class Engine:
 
         history.append(("assistant", reply))
         analysis = await self._analyze_scene(settings["llm_model"], view, history, game.player_name, game.mood)
+        direction: tuple[str, dict[str, str]] = ("skip", {})
+        turns_since = game.turns_since_image + 1
+        if settings["auto_images"] and turns_since >= MIN_TURNS_BETWEEN_ASKED_IMAGES:
+            direction = await self._direct_picture(settings["llm_model"], view, history, game.player_name, turns_since)
 
         with dbmod.new_session() as db:
             game = db.get(GameSession, session_id)
@@ -214,11 +236,16 @@ class Engine:
             if analysis["mood"] != game.mood:
                 game.mood = analysis["mood"]
                 yield "mood", {"mood": game.mood}
-            due = game.turns_since_image >= MAX_TURNS_WITHOUT_IMAGE or (
-                analysis["new_scene"] and game.turns_since_image >= MIN_TURNS_BETWEEN_AUTO_IMAGES
+            asked = direction[0] == "call"
+            due = asked or game.turns_since_image >= MAX_TURNS_WITHOUT_IMAGE or (
+                # Models without tools fall back to "a new scene after a few turns".
+                direction[0] == "unsupported" and analysis["new_scene"] and game.turns_since_image >= MIN_TURNS_BETWEEN_AUTO_IMAGES
             )
             if settings["auto_images"] and due:
-                img = create_image(db, scenario, game, kind="scene", hint=analysis["scene"], after_message_id=am.id)
+                moment = direction[1].get("moment") if asked else ""
+                suggested = direction[1].get("shot") if asked else ""
+                hint = " ".join(filter(None, [moment or analysis["scene"], f"Suggested shot: {suggested}." if suggested else ""]))
+                img = create_image(db, scenario, game, kind="scene", hint=hint, after_message_id=am.id)
                 game.turns_since_image = 0
                 self.images.enqueue(img.id)  # type: ignore[arg-type]
                 yield "image", image_view(img)
@@ -230,6 +257,42 @@ class Engine:
             task = asyncio.create_task(self.summarize(session_id))
             self._bg.add(task)
             task.add_done_callback(self._bg.discard)
+
+    async def _direct_picture(
+        self, model: str, view: dict[str, Any], history: list[tuple[str, str]], player: str, turns_since_image: int
+    ) -> tuple[str, dict[str, str]]:
+        """Let the model decide, through the show_picture tool, whether the latest moment gets a picture.
+
+        Returns ("call", {"moment", "shot"}), ("skip", {}) or ("unsupported", {}) when tools are not available.
+        """
+        transcript = format_transcript(history[-6:], view["name"], player)
+        # Framed as an excerpt to judge: shown as plain chat, the model tends to continue the story instead.
+        messages = [
+            {"role": "system", "content": (
+                "You are the picture director of an illustrated roleplay. You never write story text. You read an excerpt and "
+                "decide whether its LAST reply gets an illustration. Illustrate when the reader would want to see it: a photo or "
+                "selfie taken or sent, arriving at a new or striking place, something shown to the player, a new outfit, dramatic "
+                "action, a strong emotional moment. Do not illustrate plain conversation or a refusal. To illustrate, call "
+                "show_picture. Otherwise reply with exactly: none"
+            )},
+            {"role": "user", "content": (
+                f"Excerpt:\n<<<\n{transcript}\n>>>\nTurns since the last picture: {turns_since_image}.\n"
+                "Decide for the LAST reply: call show_picture, or reply none. Do not continue the story."
+            )},
+        ]
+        try:
+            _, calls = await self.llm.complete_tools(model, messages, [PICTURE_TOOL], max_tokens=200)
+        except ToolsUnsupported as e:
+            log.info("Picture tool unavailable, using scene changes instead: %s", e)
+            return "unsupported", {}
+        except LLMError as e:
+            log.warning("Picture direction failed: %s", e)
+            return "unsupported", {}
+        call = next((c for c in calls if c.name == "show_picture"), None)
+        if call is None:
+            return "skip", {}
+        shot = str(call.arguments.get("shot") or "").strip().lower()
+        return "call", {"moment": str(call.arguments.get("moment") or "").strip(), "shot": shot if shot in SHOTS else ""}
 
     async def _analyze_scene(
         self, model: str, view: dict[str, Any], history: list[tuple[str, str]], player: str, current_mood: str

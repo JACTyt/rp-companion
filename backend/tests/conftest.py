@@ -12,6 +12,7 @@ from PIL import Image as PILImage
 from app import db as dbmod
 from app.config import config
 from app.images import ComfyClient, ImageService, NsfwChecker
+from app.llm import ToolCall, ToolsUnsupported
 from app.main import create_app
 
 
@@ -21,6 +22,8 @@ class FakeLLM:
         self.new_scene = False
         self.mood = "romantic"
         self.shot = "medium"
+        self.tools_supported = True
+        self.picture: dict[str, str] | None = None  # arguments of the show_picture call the director makes, None = no picture
         self.calls: list[list[dict[str, str]]] = []
 
     async def stream_chat(self, model: str, messages: list[dict[str, str]], **_: Any) -> AsyncIterator[str]:
@@ -40,6 +43,14 @@ class FakeLLM:
         if "memory" in system:
             return '```json\n{"summary": "They met in the rain.", "new_facts": ["Mira owns the cafe"]}\n```'
         return "cafe interior, night, rain, warm light"
+
+    async def complete_tools(self, model: str, messages: list[dict[str, str]], tools: list[dict[str, Any]], **_: Any) -> tuple[str, list[ToolCall]]:
+        self.calls.append(messages)
+        if not self.tools_supported:
+            raise ToolsUnsupported("model does not support tools")
+        if self.picture is None:
+            return "none", []
+        return "", [ToolCall(name="show_picture", arguments=dict(self.picture))]
 
     async def list_models(self) -> list[str]:
         return ["mistral-nemo:latest"]

@@ -47,8 +47,22 @@ On each turn the backend:
 
 1. Builds the prompt from the rules, the card, story direction, memory, style examples and recent history (examples are dropped first when context is tight).
 2. Streams the reply over SSE, using stop strings plus post-processing so the model never writes the player's lines.
-3. Asks the LLM for a short JSON verdict: did the scene change (new place, time skip, turning point), and which music mood fits now. A new scene queues a scene photo (at most one automatic photo every 5 turns); a new mood crossfades the music.
-4. Every ~20 messages, folds older messages into the summary and the fact list.
+3. Asks the LLM for a short JSON verdict: did the scene change (new place, time skip, turning point), and which music mood fits now. A new mood crossfades the music.
+4. Gives the model a `show_picture` tool and lets it decide whether the latest moment deserves a picture (a selfie, a new place, a new outfit, a key emotional beat). It is asked at most every 2 turns, and a long scene still gets a picture after 8 turns. Models without tool support fall back to "a new scene after 3 turns".
+5. Every ~20 messages, folds older messages into the summary and the fact list.
+
+Every picture is storyboarded first: the model picks a camera shot for the moment and writes the tags for exactly that moment. Each shot has its own size, and a shot picked in the chat (or suggested by `show_picture`) is respected.
+
+| Shot | Size | Face reference |
+| --- | --- | --- |
+| `selfie` | 832×1216 | yes |
+| `closeup` | 896×1152 | yes |
+| `medium` (in the room) | 1216×832 | yes |
+| `full` (full body) | 832×1216 | yes |
+| `wide` | 1344×768 | yes |
+| `place` (no people) | 1344×768 | no |
+
+Scene pictures always get single-frame negatives (no comic panels, collages or grids).
 
 The first image for a character is a portrait generated in the app. That portrait becomes the IP-Adapter reference, so every later scene keeps the same face. A `lora` in the card's `appearance` gets wired in automatically. You can drop your own ComfyUI workflows (API format) into `workflows/`. Placeholders: `{{POSITIVE}} {{NEGATIVE}} {{SEED}} {{CHECKPOINT}} {{WIDTH}} {{HEIGHT}} {{STEPS}} {{CFG}} {{SAMPLER}} {{SCHEDULER}} {{REFERENCE}}`.
 
@@ -85,6 +99,8 @@ These rules are built into the code and can't be switched off:
 cd backend
 uv venv && uv pip install -r requirements-dev.txt
 .venv/Scripts/python -m pytest          # or .venv/bin/python on Linux/macOS
+# full playthrough on the real Ollama + ComfyUI (several minutes; your saves are not touched)
+RPC_LIVE=1 .venv/Scripts/python -m pytest tests/test_live.py -s
 .venv/Scripts/python -m uvicorn app.main:app --reload --port 8000
 
 # frontend (proxies /api to :8000)

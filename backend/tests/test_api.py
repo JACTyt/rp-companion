@@ -78,7 +78,33 @@ def test_full_turn_flow(client: TestClient, fake_llm: FakeLLM, fake_comfy: FakeC
     assert len(state["messages"]) == 1
 
 
-def test_auto_image_on_new_scene_after_enough_turns(client: TestClient, fake_llm: FakeLLM) -> None:
+def test_model_asks_for_pictures_with_the_tool(client: TestClient, fake_llm: FakeLLM) -> None:
+    game = start(client)
+    wait_images_done(client, game["id"])
+    events = sse_events(client.post(f"/api/sessions/{game['id']}/messages", json={"content": "Hi"}).text)
+    assert not any(e == "image" for e, _ in events)  # the director saw nothing worth a picture
+
+    fake_llm.picture = {"moment": "Mira snaps a selfie under the neon sign", "shot": "selfie"}
+    events = sse_events(client.post(f"/api/sessions/{game['id']}/messages", json={"content": "Show me!"}).text)
+    img = next(d for e, d in events if e == "image")
+    director = next(c for c in fake_llm.calls if "picture director of an illustrated roleplay" in c[0]["content"])
+    assert "Turns since the last picture" in director[1]["content"]
+
+    # Right after a picture the director is not even asked, so pictures stay special.
+    calls_before = len(fake_llm.calls)
+    events = sse_events(client.post(f"/api/sessions/{game['id']}/messages", json={"content": "Again"}).text)
+    assert not any(e == "image" for e, _ in events)
+    assert not any("picture director" in c[0]["content"] for c in fake_llm.calls[calls_before:])
+
+    imgs = wait_images_done(client, game["id"])
+    asked = next(i for i in imgs if i["id"] == img["id"])
+    board = next(c for c in reversed(fake_llm.calls) if "storyboard artist" in c[0]["content"])
+    assert "Mira snaps a selfie under the neon sign" in board[1]["content"] and "Suggested shot: selfie" in board[1]["content"]
+    assert asked["status"] == "done"
+
+
+def test_auto_image_on_new_scene_without_tool_support(client: TestClient, fake_llm: FakeLLM) -> None:
+    fake_llm.tools_supported = False
     game = start(client)
     wait_images_done(client, game["id"])
     for _ in range(4):
@@ -345,3 +371,13 @@ def test_unstructured_storyboard_reply_still_draws(client: TestClient, fake_llm:
     img = wait_images_done(client, game["id"])[-1]
     assert img["shot"] == "medium" and "rooftop" in img["prompt"]
     assert _latent_size(fake_comfy.workflows[-1]) == (1216, 832)
+
+
+def test_place_picture_drops_people_tags() -> None:
+    from app.images import compose_prompts
+
+    pos, neg = compose_prompts("1girl, short black hair", "1girl, solo, standing, leaning forward, green eyes, cafe interior, rain, neon sign", "anime", False, shot="place")
+    assert "no humans" in pos and "cafe interior" in pos and "neon sign" in pos
+    for tag in ("1girl", "solo", "standing", "leaning forward", "green eyes", "short black hair"):
+        assert tag not in pos, tag
+    assert "1girl" in neg
