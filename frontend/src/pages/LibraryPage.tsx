@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { api, type ScenarioSummary } from "../api";
+import { api, type RecentSession, type ScenarioSummary } from "../api";
 import { useApp } from "../app-context";
 import { ImportDialog } from "../components/ImportDialog";
 import { Spinner } from "../components/ui";
@@ -17,6 +17,11 @@ export function LibraryPage() {
   const [importing, setImporting] = useState(false);
   const [query, setQuery] = useState("");
   const [genre, setGenre] = useState<string | null>(null);
+  const [latest, setLatest] = useState<RecentSession | null>(null);
+
+  useEffect(() => {
+    api.recentSessions().then((r) => setLatest(r[0] ?? null)).catch(() => {});
+  }, []);
 
   const load = useCallback(
     () =>
@@ -62,6 +67,20 @@ export function LibraryPage() {
 
   return (
     <div className="page library">
+      {latest && (
+        <Link to={`/play/${latest.id}`} className="resume" data-mood={latest.mood}>
+          {latest.portrait_url && <img className="resume-bg" src={latest.portrait_url} alt="" aria-hidden />}
+          {latest.portrait_url && <img className="resume-face" src={latest.portrait_url} alt="" />}
+          <span className="resume-text">
+            <span className="resume-name">{latest.character_name}</span>
+            <span className="resume-line">
+              {latest.last_role === "user" && <b>{latest.player_name}: </b>}
+              {latest.last_message.replace(/\*/g, "")}
+            </span>
+            <span className="btn primary resume-go">{t("lib.continue")}</span>
+          </span>
+        </Link>
+      )}
       <div className="library-head">
         <div>
           <h1>{t("lib.title")}</h1>

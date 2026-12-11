@@ -152,10 +152,16 @@ export function ChatPage({ onOpenNav }: { onOpenNav: () => void }) {
   const imagesAfter = (msgId: number | null) => game.images.filter((i) => i.after_message_id === msgId);
   const portrait = game.character.portrait_url;
   const painting = game.images.some((i) => i.kind === "scene" && (i.status === "queued" || i.status === "running"));
+  // The stage shows the newest finished scene; before the first one, the character's portrait.
+  const lastScene = [...game.images].reverse().find((i) => i.kind === "scene" && i.status === "done" && i.url && !i.blurred);
+  const backdrop = lastScene?.url ?? portrait;
 
   return (
-    <div className={`chat ${memoryOpen ? "with-panel" : ""}`}>
+    <div className={`chat ${memoryOpen ? "with-panel" : ""}`} data-mood={game.mood}>
       <section className="chat-main">
+        <div className="stage" aria-hidden>
+          {backdrop && <img key={backdrop} src={backdrop} alt="" />}
+        </div>
         <header className="chat-head">
           <button className="icon-btn mobile-only" onClick={onOpenNav} aria-label={t("nav.menu")}>
             <svg viewBox="0 0 24 24" aria-hidden><path d="M3 6h18M3 12h18M3 18h18" /></svg>
@@ -164,7 +170,7 @@ export function ChatPage({ onOpenNav }: { onOpenNav: () => void }) {
             <Portrait url={portrait} name={game.character.name} size="md" />
             <span className="chat-who-text">
               <strong>{game.character.name}</strong>
-              <span className="mood-tag">♪ {t(`mood.${game.mood}`)}</span>
+              <span className="mood-tag"><i className="mood-dot" aria-hidden />{t(`mood.${game.mood}`)}</span>
             </span>
           </Link>
           <div className="chat-tools">
@@ -208,6 +214,7 @@ export function ChatPage({ onOpenNav }: { onOpenNav: () => void }) {
             <div className="msg assistant">
               <Portrait url={portrait} name={game.character.name} size="sm" />
               <div className="bubble streaming">
+                <span className="speaker">{game.character.name}</span>
                 {streaming ? <RichText text={streaming} /> : <span className="typing"><i /><i /><i /></span>}
               </div>
             </div>
@@ -228,19 +235,6 @@ export function ChatPage({ onOpenNav }: { onOpenNav: () => void }) {
           <div ref={bottomRef} />
         </div>
 
-        {beforeImprove !== null && (
-          <div className="improve-undo">
-            <button
-              className="chip"
-              onClick={() => {
-                setDraft(beforeImprove);
-                setBeforeImprove(null);
-              }}
-            >
-              {t("chat.undoImprove")}
-            </button>
-          </div>
-        )}
         <form
           className="composer"
           onSubmit={(e) => {
@@ -248,6 +242,23 @@ export function ChatPage({ onOpenNav }: { onOpenNav: () => void }) {
             send();
           }}
         >
+          <textarea
+            ref={inputRef}
+            className="composer-input"
+            rows={1}
+            value={draft}
+            placeholder={t("chat.placeholder")}
+            readOnly={improving}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                send();
+              }
+            }}
+            maxLength={4000}
+          />
+          <div className="composer-tools">
           <button
             type="button"
             className="picture"
@@ -278,22 +289,19 @@ export function ChatPage({ onOpenNav }: { onOpenNav: () => void }) {
             )}
             <span>{improving ? t("chat.improving") : t("chat.improve")}</span>
           </button>
-          <textarea
-            ref={inputRef}
-            className="composer-input"
-            rows={1}
-            value={draft}
-            placeholder={t("chat.placeholder")}
-            readOnly={improving}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                send();
-              }
-            }}
-            maxLength={4000}
-          />
+          <span className="grow" />
+          {beforeImprove !== null && (
+            <button
+              type="button"
+              className="chip"
+              onClick={() => {
+                setDraft(beforeImprove);
+                setBeforeImprove(null);
+              }}
+            >
+              {t("chat.undoImprove")}
+            </button>
+          )}
           {busy ? (
             <button type="button" className="send stop" onClick={() => abortRef.current?.abort()} aria-label={t("chat.stop")}>
               <svg viewBox="0 0 24 24" aria-hidden><rect x="7" y="7" width="10" height="10" rx="1" /></svg>
@@ -303,6 +311,7 @@ export function ChatPage({ onOpenNav }: { onOpenNav: () => void }) {
               <svg viewBox="0 0 24 24" aria-hidden><path d="M4 12l16-8-6 16-3-6z" /></svg>
             </button>
           )}
+          </div>
         </form>
       </section>
 
@@ -429,6 +438,7 @@ function MessageBubble(props: {
     <div className={`msg ${m.role}`}>
       {m.role === "assistant" && <Portrait url={props.portrait} name={props.name} size="sm" />}
       <div className="bubble">
+        {m.role === "assistant" && <span className="speaker">{props.name}</span>}
         {editing !== null ? (
           <div className="stack">
             <textarea className="input" rows={5} value={editing} onChange={(e) => props.onEdit(e.target.value)} autoFocus />

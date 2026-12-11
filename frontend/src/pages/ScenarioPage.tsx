@@ -69,6 +69,11 @@ export function ScenarioPage() {
 
   return (
     <div className="page story">
+      {sc.portrait_url && (
+        <div className="story-backdrop" aria-hidden>
+          <img src={sc.portrait_url} alt="" />
+        </div>
+      )}
       <Link to="/" className="back">{t("sc.back")}</Link>
 
       <div className="story-hero">
@@ -108,16 +113,16 @@ export function ScenarioPage() {
 
           {tab === "story" && (
             <div className="tab-panel" role="tabpanel">
-              <section>
+              <section className="story-prose">
                 <h2>{t("sc.background")}</h2>
                 <RichText text={fill(sc.scenario)} />
               </section>
-              <section>
+              <section className="story-prose">
                 <h2>{t("sc.character")}</h2>
                 <RichText text={fill(sc.description)} />
               </section>
               {sc.first_mes && (
-                <section>
+                <section className="story-prose">
                   <h2>{t("sc.opening")}</h2>
                   <blockquote className="opening">
                     <RichText text={fill(sc.first_mes)} />
@@ -160,7 +165,7 @@ export function ScenarioPage() {
                       <span className="muted small">
                         {t("sc.messages", { n: s.messages })}, {new Date(s.updated_at).toLocaleString(lang, { dateStyle: "medium", timeStyle: "short" })}
                       </span>
-                      <span className="mood-tag">♪ {t(`mood.${s.mood}`)}</span>
+                      <span className="mood-tag" data-mood={s.mood}><i className="mood-dot" aria-hidden />{t(`mood.${s.mood}`)}</span>
                     </div>
                     <div className="row">
                       <button className="btn primary sm" onClick={() => navigate(`/play/${s.id}`)}>

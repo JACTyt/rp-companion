@@ -12,9 +12,12 @@ export function Sidebar({ open, onNavigate }: { open: boolean; onNavigate: () =>
   const location = useLocation();
   const [chats, setChats] = useState<RecentSession[] | null>(null);
 
-  // Refresh on every navigation: new games and new messages change the order.
+  // Refresh on every navigation (new games and messages change the order) and when the tab regains focus.
   useEffect(() => {
-    api.recentSessions().then(setChats).catch(() => setChats([]));
+    const load = () => api.recentSessions().then(setChats).catch(() => setChats([]));
+    load();
+    window.addEventListener("focus", load);
+    return () => window.removeEventListener("focus", load);
   }, [location.pathname]);
 
   return (
@@ -40,7 +43,7 @@ export function Sidebar({ open, onNavigate }: { open: boolean; onNavigate: () =>
         {chats?.length === 0 && <li className="chat-empty">{t("nav.noChats")}</li>}
         {chats?.map((c) => (
           <li key={c.id}>
-            <NavLink to={`/play/${c.id}`} className="chat-item" onClick={onNavigate}>
+            <NavLink to={`/play/${c.id}`} className="chat-item" onClick={onNavigate} data-mood={c.mood}>
               <Portrait url={c.portrait_url} name={c.character_name} size="sm" />
               <span className="chat-item-text">
                 <span className="chat-item-top">
