@@ -22,6 +22,7 @@ export interface ScenarioSummary {
   style: string;
   saves: number;
   last_session_id: number | null;
+  images: number;
 }
 
 export interface SessionSummary {
@@ -69,6 +70,9 @@ export interface SceneImage {
   id: number;
   kind: "portrait" | "scene";
   shot: Shot | "";
+  checkpoint: string;
+  negative_editable: string;
+  negative_locked: string;
   status: "queued" | "running" | "done" | "failed";
   error: string | null;
   prompt: string;
@@ -192,7 +196,9 @@ export const api = {
 
   requestScene: (sessionId: number, shot?: Shot) => request<SceneImage>(`/sessions/${sessionId}/images`, json("POST", { shot })),
   image: (id: number) => request<SceneImage>(`/images/${id}`),
-  regenerateImage: (id: number, prompt?: string) => request<SceneImage>(`/images/${id}/regenerate`, json("POST", { prompt })),
+  regenerateImage: (id: number, prompt?: string, checkpoint?: string, negative?: string) =>
+    request<SceneImage>(`/images/${id}/regenerate`, json("POST", { prompt, checkpoint, negative })),
+  checkpoints: () => request<string[]>("/images/checkpoints"),
 
   settings: () => request<Settings>("/settings"),
   saveSettings: (patch: Partial<Settings> & { confirm_adult?: boolean }) => request<Settings>("/settings", json("PUT", patch)),

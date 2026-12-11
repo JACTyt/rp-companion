@@ -434,3 +434,57 @@ def test_removed_clothing_goes_to_the_negative_prompt() -> None:
                                shot="medium", clothing="lace lingerie, no dress, no choker")
     assert "lace lingerie" in pos and "dress" not in pos and "choker" not in pos
     assert "dress" in neg and "choker" in neg
+
+
+def test_pick_image_model_per_picture(client: TestClient, fake_comfy: FakeComfy) -> None:
+    assert client.get("/api/images/checkpoints").json() == ["illustrious.safetensors", "realistic.safetensors"]
+    game = start(client)
+    img = wait_images_done(client, game["id"])[-1]
+
+    def checkpoint_used() -> str:
+        return next(n for n in fake_comfy.workflows[-1].values() if n["class_type"] == "CheckpointLoaderSimple")["inputs"]["ckpt_name"]
+
+    default = checkpoint_used()
+    again = client.post(f"/api/images/{img['id']}/regenerate", json={"prompt": "cafe, night", "checkpoint": "realistic.safetensors"}).json()
+    wait_images_done(client, game["id"])
+    assert again["checkpoint"] == "realistic.safetensors" and checkpoint_used() == "realistic.safetensors"
+
+    kept = client.post(f"/api/images/{again['id']}/regenerate", json={}).json()  # no choice: keeps the picture's model
+    wait_images_done(client, game["id"])
+    assert kept["checkpoint"] == "realistic.safetensors"
+
+    reset = client.post(f"/api/images/{kept['id']}/regenerate", json={"checkpoint": ""}).json()  # back to Settings
+    wait_images_done(client, game["id"])
+    assert reset["checkpoint"] == "" and checkpoint_used() == default
+
+    assert next(s for s in client.get("/api/scenarios").json() if s["id"] == "mira")["images"] >= 2
+
+
+def test_negative_prompt_is_editable_but_safety_stays(client: TestClient) -> None:
+    from app.safety import NSFW_NEGATIVE, SAFETY_NEGATIVE
+
+    game = start(client)
+    img = wait_images_done(client, game["id"])[-1]
+    assert "comic" in img["negative_editable"] and "loli" not in img["negative_editable"]
+    assert NSFW_NEGATIVE.split(",")[0] in img["negative_editable"]  # NSFW tags are the player's to edit
+    assert img["negative_locked"] == SAFETY_NEGATIVE
+
+    # The player rewrites the negative completely and even tries to drop the safety tags.
+    r = client.post(f"/api/images/{img['id']}/regenerate", json={"prompt": "cafe, night", "negative": "blurry, extra arms"}).json()
+    assert r["negative_editable"] == "blurry, extra arms"
+    assert r["negative"] == f"blurry, extra arms, {SAFETY_NEGATIVE}"
+
+    # Editing only the prompt keeps the player's negative.
+    r2 = client.post(f"/api/images/{r['id']}/regenerate", json={"prompt": "cafe, rain"}).json()
+    assert r2["negative_editable"] == "blurry, extra arms"
+
+    # An empty negative still carries the adults-only tags, and they can't be typed away.
+    r3 = client.post(f"/api/images/{r2['id']}/regenerate", json={"prompt": "cafe", "negative": ""}).json()
+    assert r3["negative"] == SAFETY_NEGATIVE
+
+
+def test_safety_negative_comes_from_its_file() -> None:
+    from app.safety import SAFETY_NEGATIVE, SAFETY_NEGATIVE_FILE
+
+    listed = [ln.strip() for ln in SAFETY_NEGATIVE_FILE.read_text(encoding="utf-8").splitlines() if ln.strip() and not ln.startswith("#")]
+    assert listed and SAFETY_NEGATIVE.split(", ") == listed

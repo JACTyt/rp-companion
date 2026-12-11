@@ -10,7 +10,7 @@ from sqlmodel import Session, col, select
 from . import db as dbmod
 from .cards import LANGUAGES, apply_macros, localize
 from .config import config
-from .images import SHOTS, ImageService, new_seed, resolve_style
+from .images import SHOTS, ImageService, new_seed, resolve_style, split_negative
 from .llm import LLM, LLMError, ToolsUnsupported, parse_json_object
 from .models import GameSession, Image, Message, Scenario, now
 from .prompt import build_messages, clean_reply, format_transcript, stop_strings
@@ -83,21 +83,23 @@ def message_view(m: Message) -> dict[str, Any]:
 def image_view(img: Image) -> dict[str, Any]:
     return {
         "id": img.id, "kind": img.kind, "status": img.status, "error": img.error, "prompt": img.prompt,
-        "negative": img.negative, "shot": img.shot, "blurred": img.blurred, "after_message_id": img.after_message_id,
+        "negative": img.negative, "shot": img.shot, "checkpoint": img.checkpoint, "blurred": img.blurred, "after_message_id": img.after_message_id,
         "session_id": img.session_id, "url": f"/api/images/{img.id}/file" if img.status == "done" else None,
         "created_at": img.created_at.isoformat(),
+        **dict(zip(("negative_editable", "negative_locked"), split_negative(img.negative), strict=True)),
     }
 
 
 def create_image(
     db: Session, scenario: Scenario, game: GameSession | None, *, kind: str, hint: str = "",
     after_message_id: int | None = None, prompt: str = "", negative: str = "", seed: int | None = None, shot: str = "",
+    checkpoint: str = "",
 ) -> Image:
     settings = get_settings(db)
     style = resolve_style(settings["style"], (scenario.card["data"]["extensions"]["rp_companion"].get("appearance") or {}).get("style"))
     img = Image(
         scenario_id=scenario.id, session_id=game.id if game else None, after_message_id=after_message_id,
-        kind=kind, hint=hint, prompt=prompt, negative=negative, seed=seed or new_seed(), style=style, shot=shot,
+        kind=kind, hint=hint, prompt=prompt, negative=negative, seed=seed or new_seed(), style=style, shot=shot, checkpoint=checkpoint,
     )
     db.add(img)
     db.commit()

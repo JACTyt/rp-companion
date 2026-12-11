@@ -5,6 +5,7 @@ import { AppContext } from "./app-context";
 import { Sidebar } from "./components/Sidebar";
 import { I18nProvider, translate, type T } from "./i18n";
 import { ChatPage } from "./pages/ChatPage";
+import { GalleryIndexPage, GalleryPage } from "./pages/GalleryPage";
 import { LibraryPage } from "./pages/LibraryPage";
 import { ScenarioPage } from "./pages/ScenarioPage";
 import { SettingsPage } from "./pages/SettingsPage";
@@ -88,6 +89,8 @@ export function App() {
                 <Route path="/" element={<LibraryPage />} />
                 <Route path="/scenario/:id" element={<ScenarioPage />} />
                 <Route path="/play/:sessionId" element={<ChatPage onOpenNav={() => setNavOpen(true)} />} />
+                <Route path="/gallery" element={<GalleryIndexPage />} />
+                <Route path="/gallery/:id" element={<GalleryPage />} />
                 <Route path="/settings" element={<SettingsPage />} />
               </Routes>
             </main>

@@ -87,7 +87,7 @@ Put a portrait next to the card as `<id>.webp` (or `.png`/`.jpg`) and it becomes
 
 These rules are built into the code and can't be switched off:
 
-- **Adults only.** `age ≥ 18` is required, card text is scanned for signs of minors (EN/UK/RU), and every image prompt gets safety negative tags.
+- **Adults only.** `age ≥ 18` is required, card text is scanned for signs of minors (EN/UK/RU), and every image prompt gets the adults-only negative tags from [`backend/app/safety_negative.txt`](backend/app/safety_negative.txt) (one tag per line, add more freely). The rest of a picture's negative prompt can be edited in the app; these tags are shown there but can't be removed.
 - **No real people.** Reference photos are only generated inside the app (no uploads), and image prompts are filtered against `backend/app/celebrities.txt`.
 - **NSFW is off by default.** Turning it on requires 18+ confirmation. While it's off, the story prompt stays SFW, NSFW negative tags are added, and with `WITH_NSFW_CLASSIFIER=true` flagged images are blurred.
 - **Local only.** No telemetry. The UI binds to `127.0.0.1`. Set `BIND_ADDRESS=0.0.0.0` for LAN access; note there is no login.

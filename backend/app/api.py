@@ -3,6 +3,7 @@ import logging
 from collections.abc import AsyncIterator
 from typing import Any, Literal
 
+import httpx
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
@@ -12,7 +13,7 @@ from .cards import EDITABLE_FIELDS, LANGUAGES, CardError, apply_edits, localize,
 from .config import config
 from .db import get_db
 from .engine import MOODS, SETUP_FIELDS, Engine, create_image, game_view, image_view, message_view, portrait_pending
-from .images import DEFAULT_SHOT, SHOTS, ImageService, compose_prompts, resolve_style
+from .images import DEFAULT_SHOT, SHOTS, ImageService, compose_prompts, resolve_style, split_negative, with_locked_negative
 from .llm import LLM, LLMError
 from .models import GameSession, Image, Message, Scenario
 from .safety import SafetyError, check_user_image_prompt
@@ -58,6 +59,7 @@ def scenario_summary(db: Session, sc: Scenario, lang: str) -> dict[str, Any]:
         "age": v["age"], "bundled": sc.bundled, "edited": sc.edited, "portrait_url": portrait,
         "portrait_pending": portrait_pending(db, sc.id), "style": v["appearance"].get("style"),
         "saves": len(sessions), "last_session_id": sessions[0].id if sessions else None,
+        "images": db.exec(select(func.count()).select_from(Image).where(Image.scenario_id == sc.id, Image.status == "done")).one(),
     }
 
 
@@ -433,6 +435,15 @@ def _checked_prompt(db: Session, sc: Scenario, prompt: str, shot: str | None) ->
     return compose_prompts("", prompt, style, settings["nsfw"], shot=shot)
 
 
+@router.get("/images/checkpoints")
+async def list_checkpoints(svc: ImageService = Depends(images)) -> list[str]:
+    try:
+        return await svc.comfy.list_checkpoints()
+    except (httpx.HTTPError, KeyError, ValueError, IndexError) as e:
+        log.warning("Cannot list checkpoints: %s", e)
+        return []
+
+
 @router.get("/images/{image_id}")
 def get_image(image_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
     return image_view(_get_or_404(db, Image, image_id))
@@ -452,6 +463,9 @@ def get_image_file(image_id: int, db: Session = Depends(get_db)) -> FileResponse
 
 class RegenerateImage(BaseModel):
     prompt: str | None = Field(default=None, max_length=2000)
+    checkpoint: str | None = Field(default=None, max_length=300)  # None keeps the picture's model, "" goes back to Settings
+    negative: str | None = Field(default=None, max_length=3000)  # the editable part; safety tags are always added back
+
 
 
 @router.post("/images/{image_id}/regenerate")
@@ -460,11 +474,16 @@ def regenerate_image(image_id: int, body: RegenerateImage, db: Session = Depends
     sc = _get_or_404(db, Scenario, old.scenario_id)
     if body.prompt:
         prompt, negative = _checked_prompt(db, sc, body.prompt, (old.shot or DEFAULT_SHOT) if old.kind == "scene" else None)
+        negative = with_locked_negative(split_negative(old.negative or negative)[0])  # keep the player's own negative
     else:
         prompt, negative = old.prompt, old.negative
+    if body.negative is not None and prompt:
+        negative = with_locked_negative(body.negative)
     game = db.get(GameSession, old.session_id) if old.session_id else None
+    checkpoint = old.checkpoint if body.checkpoint is None else body.checkpoint.strip()
     img = create_image(
-        db, sc, game, kind=old.kind, hint=old.hint, after_message_id=old.after_message_id, prompt=prompt, negative=negative, shot=old.shot,
+        db, sc, game, kind=old.kind, hint=old.hint, after_message_id=old.after_message_id, prompt=prompt, negative=negative,
+        shot=old.shot, checkpoint=checkpoint,
     )
     if old.status in ("done", "failed"):
         if old.filename:

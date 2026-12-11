@@ -260,6 +260,11 @@ export function ScenarioPage() {
           {tab === "gallery" && (
             <div className="tab-panel" role="tabpanel">
               {gallery.length === 0 && <p className="muted">{t("sc.galleryEmpty")}</p>}
+              {gallery.length > 0 && (
+                <Link to={`/gallery/${encodeURIComponent(sc.id)}`} className="btn ghost sm gal-open">
+                  {t("nav.gallery")} · {gallery.length}
+                </Link>
+              )}
               <div className="story-gallery">
                 {gallery.map((g) => (
                   <button key={g.id} className={`thumb ${g.kind}`} onClick={() => setViewing(g)}>

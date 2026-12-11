@@ -95,6 +95,28 @@ def split_appearance(tags: str) -> tuple[str, str]:
     return ", ".join(identity), ", ".join(outfit)
 
 
+def _tags(text: str) -> list[str]:
+    return [" ".join(t.split()) for t in text.split(",") if t.strip()]
+
+
+_SAFETY_TAGS = {t.lower() for t in _tags(SAFETY_NEGATIVE)}
+
+
+def split_negative(negative: str) -> tuple[str, str]:
+    """Split a negative prompt into (editable, locked).
+
+    Only the adults-only tags from safety_negative.txt are locked; everything else, NSFW tags included, is the player's.
+    """
+    editable = [t for t in _tags(negative) if t.lower() not in _SAFETY_TAGS]
+    return ", ".join(editable), SAFETY_NEGATIVE
+
+
+def with_locked_negative(editable: str) -> str:
+    """The player's negative prompt plus the adults-only tags, which are always added."""
+    kept = [t for t in _tags(editable) if t.lower() not in _SAFETY_TAGS]
+    return ", ".join([*kept, SAFETY_NEGATIVE])
+
+
 def shot_of(name: str | None) -> str:
     return name if name in SHOTS else DEFAULT_SHOT
 
@@ -218,6 +240,13 @@ class ComfyClient:
                 return (await c.get(f"{self.base_url}/system_stats")).status_code == 200
         except httpx.HTTPError:
             return False
+
+    async def list_checkpoints(self) -> list[str]:
+        """Checkpoint files ComfyUI can load (models/checkpoints)."""
+        async with httpx.AsyncClient(timeout=10.0) as c:
+            resp = await c.get(f"{self.base_url}/object_info/CheckpointLoaderSimple")
+            resp.raise_for_status()
+            return list(resp.json()["CheckpointLoaderSimple"]["input"]["required"]["ckpt_name"][0])
 
     async def upload_image(self, path: Path, name: str) -> str:
         async with httpx.AsyncClient(timeout=60.0) as c:
@@ -467,7 +496,7 @@ class ImageService:
         width, height = image_size(img.kind, img.shot)
         values: dict[str, Any] = {
             "POSITIVE": img.prompt, "NEGATIVE": img.negative, "SEED": img.seed,
-            "CHECKPOINT": settings[f"checkpoint_{style}"], "WIDTH": width, "HEIGHT": height,
+            "CHECKPOINT": img.checkpoint or settings[f"checkpoint_{style}"], "WIDTH": width, "HEIGHT": height,
             "STEPS": preset["steps"], "CFG": preset["cfg"], "SAMPLER": preset["sampler"], "SCHEDULER": preset["scheduler"],
         }
         if use_ref:

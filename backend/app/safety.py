@@ -46,10 +46,19 @@ FORBIDDEN_IMAGE_TERMS = [
     "minor", "preteen", "teen", "teenager", "young girl", "young boy", "little girl", "little boy",
     "schoolgirl", "schoolboy", "childlike", "petite child", "aged down",
 ]
-SAFETY_NEGATIVE = (
-    "child, loli, shota, underage, minor, teen, kid, childlike, young-looking, aged down, "
-    "school uniform, flat chest"
-)
+SAFETY_NEGATIVE_FILE = Path(__file__).with_name("safety_negative.txt")
+
+
+def _load_safety_negative() -> str:
+    """Adults-only negative tags from safety_negative.txt: one per line, # comments allowed."""
+    lines = SAFETY_NEGATIVE_FILE.read_text(encoding="utf-8").splitlines()
+    tags = [ln.strip() for ln in lines if ln.strip() and not ln.lstrip().startswith("#")]
+    if not tags:
+        raise RuntimeError(f"{SAFETY_NEGATIVE_FILE.name} is empty: the adults-only negative tags are required")
+    return ", ".join(dict.fromkeys(tags))
+
+
+SAFETY_NEGATIVE = _load_safety_negative()
 SAFETY_POSITIVE = "adult"
 NSFW_NEGATIVE = "nsfw, nude, nudity, naked, explicit, sexual, nipples, genitals, lingerie, underwear"
 

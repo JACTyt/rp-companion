@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useI18n } from "../i18n";
 
 export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
@@ -46,11 +46,139 @@ export function ConfirmDialog({ text, onConfirm, onCancel, danger }: { text: str
   );
 }
 
+/** A stable hue per name, so characters without a picture still look different from each other. */
+function nameHue(name: string): number {
+  let h = 0;
+  for (const ch of name) h = (h * 31 + ch.codePointAt(0)!) % 360;
+  return h;
+}
+
 export function Portrait({ url, name, pending, size = "md" }: { url: string | null; name: string; pending?: boolean; size?: "sm" | "md" | "lg" }) {
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => setLoaded(false), [url]);
   return (
-    <div className={`portrait portrait-${size}`}>
-      {url ? <img src={url} alt={name} loading="lazy" /> : <span className="portrait-initial">{name.slice(0, 1).toUpperCase()}</span>}
+    <div className={`portrait portrait-${size}`} style={{ ["--hue" as string]: nameHue(name) }}>
+      {url ? (
+        <img src={url} alt={name} loading="lazy" className={loaded ? "loaded" : ""} onLoad={() => setLoaded(true)} />
+      ) : (
+        <span className="portrait-initial">{name.slice(0, 1).toUpperCase()}</span>
+      )}
       {pending && <span className="portrait-pending" aria-hidden />}
+    </div>
+  );
+}
+
+/**
+ * A text field with a dropdown of suggestions: pick one or type any value.
+ * Typing filters the list; the chevron shows every option. Keys: ↑ ↓ Enter Esc.
+ */
+export function Combobox(props: {
+  value: string;
+  options: string[];
+  onChange: (v: string) => void;
+  labelId?: string;
+  placeholder?: string;
+  mono?: boolean;
+}) {
+  const { t } = useI18n();
+  const { value, options, onChange } = props;
+  const [open, setOpen] = useState(false);
+  const [filter, setFilter] = useState<string | null>(null); // null: show everything
+  const [active, setActive] = useState(-1);
+  const root = useRef<HTMLDivElement>(null);
+  const listId = useId();
+  const shown = filter === null ? options : options.filter((o) => o.toLowerCase().includes(filter.toLowerCase()));
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => !root.current?.contains(e.target as Node) && setOpen(false);
+    document.addEventListener("pointerdown", onDown);
+    return () => document.removeEventListener("pointerdown", onDown);
+  }, [open]);
+
+  const show = (all: boolean) => {
+    if (all) setFilter(null);
+    setActive(Math.max(0, (all ? options : shown).indexOf(value)));
+    setOpen(true);
+  };
+  const pick = (o: string) => {
+    onChange(o);
+    setOpen(false);
+    setFilter(null);
+  };
+
+  return (
+    <div className={`combo ${open ? "open" : ""}`} ref={root}>
+      <input
+        className={`input ${props.mono ? "mono" : ""}`}
+        role="combobox"
+        aria-expanded={open}
+        aria-controls={listId}
+        aria-autocomplete="list"
+        aria-labelledby={props.labelId}
+        aria-activedescendant={open && active >= 0 ? `${listId}-${active}` : undefined}
+        value={value}
+        placeholder={props.placeholder}
+        spellCheck={false}
+        onChange={(e) => {
+          onChange(e.target.value);
+          setFilter(e.target.value);
+          setActive(0);
+          setOpen(true);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+            e.preventDefault();
+            if (!open) return show(true);
+            const n = shown.length;
+            if (n) setActive((i) => (i + (e.key === "ArrowDown" ? 1 : n - 1)) % n);
+          } else if (e.key === "Enter" && open && shown[active]) {
+            e.preventDefault();
+            pick(shown[active]);
+          } else if (e.key === "Escape" && open) {
+            e.stopPropagation();
+            setOpen(false);
+          }
+        }}
+      />
+      <button type="button" className="combo-toggle" tabIndex={-1} aria-label={t("combo.show")} onClick={() => (open ? setOpen(false) : show(true))}>
+        <svg viewBox="0 0 24 24" aria-hidden><path d="M6 9l6 6 6-6" /></svg>
+      </button>
+      {open && (
+        <ul className="combo-menu" role="listbox" id={listId}>
+          {shown.map((o, i) => (
+            <li
+              key={o}
+              id={`${listId}-${i}`}
+              role="option"
+              aria-selected={o === value}
+              className={`${i === active ? "active" : ""} ${o === value ? "selected" : ""}`}
+              onPointerDown={(e) => e.preventDefault()}
+              onMouseEnter={() => setActive(i)}
+              onClick={() => pick(o)}
+            >
+              <span>{o}</span>
+              {o === value && <svg viewBox="0 0 24 24" aria-hidden><path d="M5 12l5 5 9-10" /></svg>}
+            </li>
+          ))}
+          {!shown.length && <li className="combo-empty">{options.length ? t("combo.noMatch") : t("combo.noOptions")}</li>}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** A row of radio buttons shown as one segmented control. */
+export function Segmented<T extends string>(props: { value: T; options: { value: T; label: string }[]; onChange: (v: T) => void; labelId?: string }) {
+  const name = useId();
+  return (
+    <div className="segmented" role="radiogroup" aria-labelledby={props.labelId}>
+      {props.options.map((o) => (
+        <label key={o.value} className={`seg ${o.value === props.value ? "on" : ""}`}>
+          <input type="radio" name={name} value={o.value} checked={o.value === props.value} onChange={() => props.onChange(o.value)} />
+          <span>{o.label}</span>
+        </label>
+      ))}
     </div>
   );
 }

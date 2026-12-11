@@ -12,6 +12,9 @@ export function SceneImageCard({ image, onReplace }: { image: SceneImage; onRepl
   const [fullscreen, setFullscreen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [prompt, setPrompt] = useState("");
+  const [checkpoint, setCheckpoint] = useState("");
+  const [negative, setNegative] = useState("");
+  const [checkpoints, setCheckpoints] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => setImg(image), [image]);
@@ -31,10 +34,18 @@ export function SceneImageCard({ image, onReplace }: { image: SceneImage; onRepl
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [img.id, img.status]);
 
-  const regenerate = async (newPrompt?: string) => {
+  const openEditor = () => {
+    setPrompt(img.prompt);
+    setCheckpoint(img.checkpoint ?? "");
+    setNegative(img.negative_editable ?? "");
+    setEditing(true);
+    api.checkpoints().then(setCheckpoints).catch(() => setCheckpoints([]));
+  };
+
+  const regenerate = async (newPrompt?: string, newCheckpoint?: string, newNegative?: string) => {
     setError(null);
     try {
-      const next = await api.regenerateImage(img.id, newPrompt);
+      const next = await api.regenerateImage(img.id, newPrompt, newCheckpoint, newNegative);
       setEditing(false);
       onReplace(img.id, next);
     } catch (e) {
@@ -68,10 +79,7 @@ export function SceneImageCard({ image, onReplace }: { image: SceneImage; onRepl
           </button>
           <button
             className="chip"
-            onClick={() => {
-              setPrompt(img.prompt);
-              setEditing(true);
-            }}
+            onClick={openEditor}
           >
             ✎ {t("img.prompt")}
           </button>
@@ -85,14 +93,35 @@ export function SceneImageCard({ image, onReplace }: { image: SceneImage; onRepl
       {editing && (
         <Modal title={t("img.prompt")} onClose={() => setEditing(false)} wide>
           <p className="muted small">{t("img.promptHint")}</p>
-          <textarea className="input mono" rows={6} value={prompt} onChange={(e) => setPrompt(e.target.value)} />
-          {img.negative && <p className="muted small mono negative">− {img.negative}</p>}
+          <textarea className="input mono" rows={6} value={prompt} onChange={(e) => setPrompt(e.target.value)} autoFocus />
+          <label className="field">
+            <span>{t("img.model")}</span>
+            <select className="input" value={checkpoint} onChange={(e) => setCheckpoint(e.target.value)}>
+              <option value="">{t("img.modelDefault")}</option>
+              {[...new Set([...(checkpoint ? [checkpoint] : []), ...checkpoints])].map((c) => (
+                <option key={c} value={c}>
+                  {c.replace(/\.safetensors$/, "")}
+                </option>
+              ))}
+            </select>
+            {checkpoints.length <= 1 && <small>{t("img.modelHint")}</small>}
+          </label>
+          <label className="field">
+            <span>{t("img.negative")}</span>
+            <textarea className="input mono" rows={4} value={negative} onChange={(e) => setNegative(e.target.value)} />
+          </label>
+          {img.negative_locked && (
+            <div className="field locked-negative">
+              <span>🔒 {t("img.negativeLocked")}</span>
+              <p className="mono small">{img.negative_locked}</p>
+            </div>
+          )}
           {error && <p className="error">{error}</p>}
           <div className="row end">
             <button className="btn ghost" onClick={() => setEditing(false)}>
               {t("common.cancel")}
             </button>
-            <button className="btn primary" disabled={!prompt.trim()} onClick={() => regenerate(prompt.trim())}>
+            <button className="btn primary" disabled={!prompt.trim()} onClick={() => regenerate(prompt.trim(), checkpoint, negative)}>
               {t("img.apply")}
             </button>
           </div>

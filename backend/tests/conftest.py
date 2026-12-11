@@ -68,6 +68,9 @@ class FakeComfy(ComfyClient):
     async def upload_image(self, path: Path, name: str) -> str:
         return name
 
+    async def list_checkpoints(self) -> list[str]:
+        return ["illustrious.safetensors", "realistic.safetensors"]
+
     async def run(self, workflow: dict[str, Any], timeout_s: int) -> bytes:
         self.workflows.append(workflow)
         buf = io.BytesIO()

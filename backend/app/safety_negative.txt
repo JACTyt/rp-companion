@@ -1,0 +1,14 @@
+# Negative tags added to EVERY image prompt so characters are always drawn as adults.
+# They can't be removed or edited in the app. One tag per line, case-insensitive; add more freely.
+child
+loli
+shota
+underage
+minor
+teen
+kid
+childlike
+young-looking
+aged down
+school uniform
+flat chest

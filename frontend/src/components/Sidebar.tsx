@@ -32,6 +32,10 @@ export function Sidebar({ open, onNavigate }: { open: boolean; onNavigate: () =>
           <svg viewBox="0 0 24 24" aria-hidden><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z" /></svg>
           {t("nav.library")}
         </NavLink>
+        <NavLink to="/gallery" onClick={onNavigate}>
+          <svg viewBox="0 0 24 24" aria-hidden><path d="M4 5h16v14H4zM4 15l5-5 4 4 3-3 4 4M15.5 8.5h.01" /></svg>
+          {t("nav.gallery")}
+        </NavLink>
         <NavLink to="/settings" onClick={onNavigate}>
           <svg viewBox="0 0 24 24" aria-hidden><path d="M12 8a4 4 0 1 1 0 8 4 4 0 0 1 0-8zm8.5 4-.1-1.2 2-1.6-2-3.4-2.4 1a8 8 0 0 0-2-1.2L15.6 3h-4l-.4 2.6a8 8 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6a8 8 0 0 0 0 2.4l-2 1.6 2 3.4 2.4-1a8 8 0 0 0 2 1.2l.4 2.6h4l.4-2.6a8 8 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6.1-1.2z" /></svg>
           {t("nav.settings")}
