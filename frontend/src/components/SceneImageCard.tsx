@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, ApiError, type SceneImage } from "../api";
 import { useI18n } from "../i18n";
-import { AutoTextarea, Modal, Spinner } from "./ui";
+import { AutoTextarea, Expandable, Modal, Spinner, tagCount } from "./ui";
 
 const POLL_MS = 2000;
 
@@ -93,7 +93,9 @@ export function SceneImageCard({ image, onReplace }: { image: SceneImage; onRepl
       {editing && (
         <Modal title={t("img.prompt")} onClose={() => setEditing(false)} wide>
           <p className="muted small">{t("img.promptHint")}</p>
-          <AutoTextarea className="input mono" rows={4} value={prompt} onChange={(e) => setPrompt(e.target.value)} autoFocus />
+          <Expandable title={t("img.prompt")} count={tagCount(prompt)} preview={prompt} defaultOpen>
+            <AutoTextarea className="input mono" rows={3} value={prompt} onChange={(e) => setPrompt(e.target.value)} autoFocus />
+          </Expandable>
           <label className="field">
             <span>{t("img.model")}</span>
             <select className="input" value={checkpoint} onChange={(e) => setCheckpoint(e.target.value)}>
@@ -106,15 +108,13 @@ export function SceneImageCard({ image, onReplace }: { image: SceneImage; onRepl
             </select>
             {checkpoints.length <= 1 && <small>{t("img.modelHint")}</small>}
           </label>
-          <label className="field">
-            <span>{t("img.negative")}</span>
-            <AutoTextarea className="input mono" rows={3} value={negative} onChange={(e) => setNegative(e.target.value)} />
-          </label>
+          <Expandable title={t("img.negative")} count={tagCount(negative)} preview={negative}>
+            <AutoTextarea className="input mono" rows={3} value={negative} onChange={(e) => setNegative(e.target.value)} autoFocus />
+          </Expandable>
           {img.negative_locked && (
-            <div className="field locked-negative">
-              <span>🔒 {t("img.negativeLocked")}</span>
-              <p className="mono small">{img.negative_locked}</p>
-            </div>
+            <Expandable title={<>🔒 {t("img.negativeLocked")}</>} count={tagCount(img.negative_locked)} preview={img.negative_locked}>
+              <p className="mono small locked-negative">{img.negative_locked}</p>
+            </Expandable>
           )}
           {error && <p className="error">{error}</p>}
           <div className="row end">

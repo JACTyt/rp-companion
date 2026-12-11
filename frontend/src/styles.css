@@ -537,7 +537,22 @@ textarea.autosize { overflow: hidden; resize: none; min-height: 3lh; }
 }
 .status-failed .scene-placeholder { animation: none; }
 .scene-actions { display: flex; gap: 4px; padding: 6px 8px; }
-.locked-negative p { margin: 0; padding: 9px 12px; border-radius: var(--r-sm); border: 1px dashed var(--line); color: var(--mist); background: var(--night); user-select: text; }
+.locked-negative { margin: 0; padding: 9px 12px; border-radius: var(--r-sm); border: 1px dashed var(--line); color: var(--mist); background: var(--night); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Expandable sections (prompt editor): a one-line preview when folded, the full text when open. */
+.expand { border: 1px solid var(--line); border-radius: var(--r-md); background: color-mix(in srgb, var(--night) 55%, transparent); transition: border-color 0.15s; }
+.expand.open { border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
+.expand-head {
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 12px; border: 0; background: none; text-align: left;
+  color: var(--paper); border-radius: inherit;
+}
+.expand-head:hover { background: color-mix(in srgb, var(--haze) 50%, transparent); }
+.expand-title { font-size: 0.9rem; font-weight: 600; white-space: nowrap; }
+.expand-count { flex-shrink: 0; font-size: 0.74rem; color: var(--mist); background: var(--haze); border-radius: 999px; padding: 1px 8px; font-variant-numeric: tabular-nums; }
+.expand-preview { flex: 1; min-width: 0; color: var(--mist); font: 0.8rem ui-monospace, Consolas, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.expand-head svg { flex-shrink: 0; width: 16px; height: 16px; color: var(--mist); transition: transform 0.2s ease; }
+.expand.open .expand-head svg { transform: rotate(180deg); color: var(--accent); }
+.expand-body { padding: 0 12px 12px; animation: pop-in 0.16s ease-out; }
 .lightbox { position: fixed; inset: 0; z-index: 60; background: rgba(8, 9, 15, 0.94); display: grid; place-items: center; padding: 24px; cursor: zoom-out; }
 .lightbox img { max-width: 100%; max-height: 100%; border-radius: var(--r-md); }
 .lightbox-action { position: fixed; bottom: 28px; left: 50%; transform: translateX(-50%); cursor: pointer; }
@@ -630,7 +645,7 @@ textarea.autosize { overflow: hidden; resize: none; min-height: 3lh; }
 .viewer-actions .chip { border: 1px solid var(--line); padding: 6px 14px; font-size: 0.86rem; }
 .viewer-actions .chip.on { color: var(--paper); background: var(--haze); border-color: color-mix(in srgb, var(--accent) 50%, var(--line)); }
 .viewer-prompt {
-  flex-basis: 100%; margin: 0; max-height: 132px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  flex-basis: 100%; margin: 0; max-height: 45vh; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere;
   color: var(--mist); background: var(--deep); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 10px 12px;
 }
 @media (max-width: 860px) {

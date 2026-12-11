@@ -248,3 +248,27 @@ export function AutoTextarea(props: TextareaHTMLAttributes<HTMLTextAreaElement>)
   }, []);
   return <textarea {...props} ref={ref} className={`${props.className ?? ""} autosize`} />;
 }
+
+/** A section that folds to a one-line preview and opens to its full content. */
+export function Expandable(props: { title: ReactNode; count?: number; preview?: string; defaultOpen?: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(!!props.defaultOpen);
+  const id = useId();
+  return (
+    <section className={`expand ${open ? "open" : ""}`}>
+      <button type="button" className="expand-head" aria-expanded={open} aria-controls={id} onClick={() => setOpen((o) => !o)}>
+        <span className="expand-title">{props.title}</span>
+        {props.count !== undefined && <span className="expand-count">{props.count}</span>}
+        <span className="expand-preview">{!open && props.preview}</span>
+        <svg viewBox="0 0 24 24" aria-hidden><path d="M6 9l6 6 6-6" /></svg>
+      </button>
+      {/* Mounted only while open, so auto-growing fields measure their full text when shown. */}
+      {open && (
+        <div className="expand-body" id={id}>
+          {props.children}
+        </div>
+      )}
+    </section>
+  );
+}
+
+export const tagCount = (text: string) => text.split(",").filter((t) => t.trim()).length;
