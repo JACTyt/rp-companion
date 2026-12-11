@@ -21,7 +21,7 @@ MINOR_PATTERNS: list[re.Pattern[str]] = [
         r"\b(?:school ?girl|school ?boy)s?\b",
         r"\b(?:high|middle|elementary|primary|junior high) school (?:student|girl|boy|kid)s?\b",
         r"\bjunior high\b",
-        rf"\b{_UNDER_18}\s?(?:years?[- ]old|yrs?[- ]old|y/?o)\b",
+        rf"\b{_UNDER_18}[\s-]?(?:years?[- ]old|yrs?[- ]old|y/?o)\b",
         rf"\b(?:aged?|age\s*[:=])\s*{_UNDER_18}\b",
         # Ukrainian
         r"\bлолі\b",

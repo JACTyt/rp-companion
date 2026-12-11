@@ -180,6 +180,36 @@ def localize(card: dict[str, Any], lang: str) -> dict[str, Any]:
     }
 
 
+EDITABLE_FIELDS = ("name", "tagline", "description", "personality", "scenario", "first_mes", "player_role_summary")
+
+
+def apply_edits(card: dict[str, Any], lang: str, edits: dict[str, str]) -> dict[str, Any]:
+    """Return a copy of the card with player edits written for one language.
+
+    English edits change the base text; other languages go into that language's translation, so the
+    English original (and the other translation) stays as it was.
+    """
+    out = json.loads(json.dumps(card))
+    data = out["data"]
+    ext = data["extensions"][EXT_KEY]
+    base = lang == "en"
+    tr = data if base else ext.setdefault("translations", {}).setdefault(lang, {})
+    for key, value in edits.items():
+        if key not in EDITABLE_FIELDS:
+            continue
+        value = value.strip()
+        if key == "player_role_summary":
+            role = ext.setdefault("player_role", {}) if base else tr.setdefault("player_role", {})
+            role["summary"] = value
+        elif key == "tagline" and base:
+            ext["tagline"] = value
+        elif key == "name" and not value:
+            continue  # a story always keeps a name
+        else:
+            tr[key] = value
+    return out
+
+
 _USER_RE = re.compile(r"\{\{user\}\}|<user>", re.IGNORECASE)
 _CHAR_RE = re.compile(r"\{\{char\}\}|<bot>", re.IGNORECASE)
 

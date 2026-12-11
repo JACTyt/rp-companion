@@ -13,6 +13,7 @@ class Scenario(SQLModel, table=True):
     id: str = Field(primary_key=True)
     card: dict[str, Any] = Field(sa_column=Column(JSON, nullable=False))
     bundled: bool = False
+    edited: bool = False  # the player rewrote this story; startup no longer overwrites a bundled card
     reference_image_id: int | None = None
     created_at: datetime = Field(default_factory=now)
 
@@ -32,6 +33,10 @@ class GameSession(SQLModel, table=True):
     summary: str = ""
     facts: list[str] = Field(default_factory=list, sa_column=Column(JSON, nullable=False))
     summarized_upto: int = 0  # id of the last message folded into the summary
+    # Per-chat rewrites of the story setup. Empty means "use the story card".
+    setup_scenario: str = ""
+    setup_description: str = ""
+    setup_personality: str = ""
     created_at: datetime = Field(default_factory=now)
     updated_at: datetime = Field(default_factory=now)
 

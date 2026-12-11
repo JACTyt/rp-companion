@@ -319,7 +319,9 @@ export function ChatPage({ onOpenNav }: { onOpenNav: () => void }) {
         <MemoryPanel
           sessionId={id}
           memory={game.memory}
+          setup={game.setup}
           onSaved={(memory) => setGame((g) => g && { ...g, memory })}
+          onSetupSaved={(setup) => setGame((g) => g && { ...g, setup })}
           onClose={() => setMemoryOpen(false)}
         />
       )}

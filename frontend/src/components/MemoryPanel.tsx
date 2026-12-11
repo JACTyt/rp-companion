@@ -1,9 +1,110 @@
 import { useEffect, useState } from "react";
-import { api, type Memory } from "../api";
+import { api, type ChatSetup, type Memory } from "../api";
 import { useI18n } from "../i18n";
 import { Spinner } from "./ui";
 
-export function MemoryPanel({ sessionId, memory, onSaved, onClose }: { sessionId: number; memory: Memory; onSaved: (m: Memory) => void; onClose: () => void }) {
+type PanelTab = "setup" | "memory";
+
+/** Side panel of a chat: its own story setup, and what the character remembers so far. */
+export function MemoryPanel(props: {
+  sessionId: number;
+  memory: Memory;
+  setup: ChatSetup;
+  onSaved: (m: Memory) => void;
+  onSetupSaved: (s: ChatSetup) => void;
+  onClose: () => void;
+}) {
+  const { t } = useI18n();
+  const [tab, setTab] = useState<PanelTab>("setup");
+  return (
+    <aside className="memory-panel" aria-label={t("mem.title")}>
+      <header className="panel-head">
+        <div className="panel-tabs" role="tablist">
+          {(["setup", "memory"] as const).map((k) => (
+            <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>
+              {k === "setup" ? t("mem.tabSetup") : t("mem.tabMemory")}
+            </button>
+          ))}
+        </div>
+        <button className="icon-btn" onClick={props.onClose} aria-label={t("common.close")}>
+          ✕
+        </button>
+      </header>
+      {tab === "setup" ? (
+        <SetupForm sessionId={props.sessionId} setup={props.setup} onSaved={props.onSetupSaved} />
+      ) : (
+        <MemoryForm sessionId={props.sessionId} memory={props.memory} onSaved={props.onSaved} />
+      )}
+    </aside>
+  );
+}
+
+const SETUP_FIELDS = ["scenario", "description", "personality"] as const;
+
+function SetupForm({ sessionId, setup, onSaved }: { sessionId: number; setup: ChatSetup; onSaved: (s: ChatSetup) => void }) {
+  const { t } = useI18n();
+  const [draft, setDraft] = useState(setup);
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => setDraft(setup), [setup]);
+
+  const labels = { scenario: t("sc.background"), description: t("sc.character"), personality: t("setup.personality") };
+  const dirty = SETUP_FIELDS.some((f) => draft[f] !== setup[f]);
+
+  const save = async (next: Omit<ChatSetup, "custom">) => {
+    setBusy(true);
+    setError(null);
+    try {
+      onSaved(await api.saveSetup(sessionId, next));
+      setSaved(true);
+      setTimeout(() => setSaved(false), 1500);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <p className="muted small">{t("setup.hint")}</p>
+      {SETUP_FIELDS.map((f) => (
+        <label key={f} className="field">
+          <span className="field-head">
+            {labels[f]}
+            {setup.custom.includes(f) && (
+              <button
+                type="button"
+                className="chip"
+                title={t("setup.reset")}
+                onClick={() => save({ ...draft, [f]: "" })}
+                disabled={busy}
+              >
+                {t("setup.custom")} · ↺
+              </button>
+            )}
+          </span>
+          <textarea
+            className="input"
+            rows={f === "personality" ? 3 : 7}
+            value={draft[f]}
+            onChange={(e) => setDraft({ ...draft, [f]: e.target.value })}
+          />
+        </label>
+      ))}
+      {error && <p className="error">{error}</p>}
+      <div className="row">
+        <button className="btn primary" onClick={() => save(draft)} disabled={busy || !dirty}>
+          {busy ? <Spinner /> : saved ? `✓ ${t("mem.saved")}` : t("setup.save")}
+        </button>
+      </div>
+    </>
+  );
+}
+
+function MemoryForm({ sessionId, memory, onSaved }: { sessionId: number; memory: Memory; onSaved: (m: Memory) => void }) {
   const { t } = useI18n();
   const [summary, setSummary] = useState(memory.summary);
   const [facts, setFacts] = useState<string[]>(memory.facts);
@@ -35,13 +136,7 @@ export function MemoryPanel({ sessionId, memory, onSaved, onClose }: { sessionId
   };
 
   return (
-    <aside className="memory-panel" aria-label={t("mem.title")}>
-      <header className="panel-head">
-        <h2>{t("mem.title")}</h2>
-        <button className="icon-btn" onClick={onClose} aria-label={t("common.close")}>
-          ✕
-        </button>
-      </header>
+    <>
       <p className="muted small">{t("mem.hint")}</p>
       <label className="field">
         <span>{t("mem.summary")}</span>
@@ -83,6 +178,6 @@ export function MemoryPanel({ sessionId, memory, onSaved, onClose }: { sessionId
           {busy === "summarize" ? <Spinner /> : t("mem.summarize")}
         </button>
       </div>
-    </aside>
+    </>
   );
 }

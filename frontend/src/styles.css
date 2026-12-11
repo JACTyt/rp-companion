@@ -437,6 +437,15 @@ textarea.input { resize: vertical; }
 .memory-panel { border-left: 1px solid var(--line); background: var(--deep); padding: 18px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
 .panel-head { display: flex; justify-content: space-between; align-items: center; }
 .panel-head h2 { font: 600 1.05rem var(--display); letter-spacing: -0.02em; }
+.panel-tabs { display: flex; gap: 4px; background: var(--night); border-radius: 999px; padding: 3px; }
+.panel-tabs button { border: 0; background: none; color: var(--mist); padding: 6px 14px; border-radius: 999px; font-weight: 500; font-size: 0.9rem; }
+.panel-tabs button.on { background: var(--haze); color: var(--paper); }
+.field-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.field-head .chip { color: var(--accent); }
+.memory-panel textarea.input { font: 400 0.95rem/1.6 var(--prose); }
+.story-tools { margin-top: -6px; }
+.story-edit { display: flex; flex-direction: column; gap: 14px; }
+.story-edit textarea.input { font: 400 1rem/1.65 var(--prose); }
 .facts { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 6px; }
 .facts li { display: flex; gap: 4px; }
 

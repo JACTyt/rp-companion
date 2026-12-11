@@ -16,6 +16,7 @@ export interface ScenarioSummary {
   content_rating: "sfw" | "nsfw";
   age: number;
   bundled: boolean;
+  edited: boolean;
   portrait_url: string | null;
   portrait_pending: boolean;
   style: string;
@@ -89,7 +90,18 @@ export interface GameState {
   messages: Message[];
   images: SceneImage[];
   memory: Memory;
+  setup: ChatSetup;
 }
+
+/** The story setup this chat plays with; `custom` lists fields rewritten for this chat only. */
+export interface ChatSetup {
+  scenario: string;
+  description: string;
+  personality: string;
+  custom: ("scenario" | "description" | "personality")[];
+}
+
+export type StoryField = "name" | "tagline" | "description" | "personality" | "scenario" | "first_mes" | "player_role_summary";
 
 export interface Settings {
   language: Lang;
@@ -151,6 +163,11 @@ export const api = {
     if (extra.content_rating) fd.append("content_rating", extra.content_rating);
     return request<ScenarioSummary>("/scenarios/import", { method: "POST", body: fd });
   },
+  editScenario: (id: string, lang: Lang, fields: Partial<Record<StoryField, string>>) =>
+    request<ScenarioDetail>(`/scenarios/${encodeURIComponent(id)}`, json("PUT", { lang, fields })),
+  restoreScenario: (id: string, lang: Lang) =>
+    request<ScenarioDetail>(`/scenarios/${encodeURIComponent(id)}/restore?lang=${lang}`, { method: "POST" }),
+  saveSetup: (id: number, setup: Omit<ChatSetup, "custom">) => request<ChatSetup>(`/sessions/${id}/setup`, json("PUT", setup)),
   deleteScenario: (id: string) => request<void>(`/scenarios/${encodeURIComponent(id)}`, { method: "DELETE" }),
   regeneratePortrait: (id: string) => request<SceneImage>(`/scenarios/${encodeURIComponent(id)}/portrait`, { method: "POST" }),
   gallery: (id: string) => request<GalleryImage[]>(`/scenarios/${encodeURIComponent(id)}/gallery`),

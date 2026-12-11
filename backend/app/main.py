@@ -58,6 +58,8 @@ def load_bundled_scenarios() -> int:
             sc = db.get(Scenario, path.stem)
             if sc is None:
                 sc = Scenario(id=path.stem, card=card, bundled=True)
+            elif sc.edited:
+                sc.bundled = True  # the player's rewrite wins until they restore the original
             else:
                 sc.card, sc.bundled = card, True
             db.add(sc)

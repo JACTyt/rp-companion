@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { api, ApiError, type GalleryImage, type ScenarioDetail } from "../api";
+import { api, ApiError, type GalleryImage, type ScenarioDetail, type StoryField } from "../api";
 import { useApp } from "../app-context";
 import { ConfirmDialog, RichText, Spinner } from "../components/ui";
-import { tagLabel, useI18n } from "../i18n";
+import { LANGUAGE_NAMES, tagLabel, useI18n } from "../i18n";
 
 type Tab = "story" | "saves" | "gallery";
 
@@ -20,6 +20,7 @@ export function ScenarioPage() {
   const [error, setError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<{ text: string; action: () => Promise<void> } | null>(null);
   const [viewing, setViewing] = useState<GalleryImage | null>(null);
+  const [draft, setDraft] = useState<Record<StoryField, string> | null>(null);
 
   const load = useCallback(
     () =>
@@ -34,6 +35,7 @@ export function ScenarioPage() {
   useEffect(() => {
     setName("");
     setTab("story");
+    setDraft(null);
     load().catch((e) => setError(String(e.message ?? e)));
   }, [load]);
 
@@ -57,6 +59,28 @@ export function ScenarioPage() {
       navigate(`/play/${game.id}`);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : String(e));
+      setBusy(false);
+    }
+  };
+
+  const storyFields = (): Record<StoryField, string> => ({
+    name: sc.name, tagline: sc.tagline, scenario: sc.scenario, description: sc.description,
+    personality: sc.personality, first_mes: sc.first_mes, player_role_summary: sc.player_role.summary,
+  });
+
+  const saveStory = async () => {
+    if (!draft) return;
+    const before = storyFields();
+    const changed = Object.fromEntries(Object.entries(draft).filter(([k, v]) => v !== before[k as StoryField]));
+    setBusy(true);
+    setError(null);
+    try {
+      if (Object.keys(changed).length) await api.editScenario(sc.id, lang, changed);
+      await load();
+      setDraft(null);
+    } catch (e) {
+      setError(e instanceof ApiError ? `${e.message}${e.data?.matches ? `: ${(e.data.matches as string[]).join(", ")}` : ""}` : String(e));
+    } finally {
       setBusy(false);
     }
   };
@@ -95,6 +119,7 @@ export function ScenarioPage() {
           <p className="story-meta">
             <span className="badge">{t("sc.ageBadge", { age: sc.age })}</span>
             {sc.content_rating === "nsfw" && <span className="badge adult">18+</span>}
+            {sc.edited && <span className="badge">{t("sc.edited")}</span>}
             {sc.tags.map((x) => (
               <span key={x} className="badge subtle">{tagLabel(lang, x)}</span>
             ))}
@@ -111,7 +136,41 @@ export function ScenarioPage() {
 
           {error && <p className="error">{error}</p>}
 
-          {tab === "story" && (
+          {tab === "story" && draft && (
+            <div className="tab-panel story-edit" role="tabpanel">
+              <p className="muted small">{t("sc.editHint", { lang: LANGUAGE_NAMES[lang] })}</p>
+              {(
+                [
+                  ["name", t("sc.fName"), 1],
+                  ["tagline", t("sc.fTagline"), 2],
+                  ["scenario", t("sc.background"), 8],
+                  ["description", t("sc.character"), 8],
+                  ["personality", t("setup.personality"), 3],
+                  ["first_mes", t("sc.opening"), 6],
+                  ["player_role_summary", t("sc.yourRole"), 3],
+                ] as [StoryField, string, number][]
+              ).map(([key, label, rows]) => (
+                <label key={key} className="field">
+                  <span>{label}</span>
+                  {rows === 1 ? (
+                    <input className="input" value={draft[key]} maxLength={80} onChange={(e) => setDraft({ ...draft, [key]: e.target.value })} />
+                  ) : (
+                    <textarea className="input" rows={rows} value={draft[key]} onChange={(e) => setDraft({ ...draft, [key]: e.target.value })} />
+                  )}
+                </label>
+              ))}
+              <div className="row end">
+                <button className="btn ghost" onClick={() => setDraft(null)} disabled={busy}>
+                  {t("common.cancel")}
+                </button>
+                <button className="btn primary" onClick={saveStory} disabled={busy || !draft.name.trim()}>
+                  {busy ? <Spinner /> : t("sc.save")}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {tab === "story" && !draft && (
             <div className="tab-panel" role="tabpanel">
               <section className="story-prose">
                 <h2>{t("sc.background")}</h2>
@@ -143,6 +202,18 @@ export function ScenarioPage() {
                 </div>
                 {locked && <p className="muted small">🔒 {t("lib.locked")}</p>}
               </section>
+              <div className="row story-tools">
+                <button className="btn ghost sm" onClick={() => setDraft(storyFields())}>
+                  {t("sc.edit")}
+                </button>
+                {sc.bundled && sc.edited && (
+                  <button
+                    className="btn ghost sm"
+                    onClick={() => setConfirm({ text: t("sc.restoreConfirm"), action: async () => { await api.restoreScenario(sc.id, lang); await load(); } })}
+                  >
+                    {t("sc.restore")}
+                  </button>
+                )}
               {!sc.bundled && (
                 <button
                   className="btn danger ghost sm"
@@ -151,6 +222,7 @@ export function ScenarioPage() {
                   {t("sc.deleteScenario")}
                 </button>
               )}
+              </div>
             </div>
           )}
 

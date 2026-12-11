@@ -231,3 +231,48 @@ def test_gallery_reference_and_recent_sessions(client: TestClient) -> None:
     recent = client.get("/api/sessions").json()
     assert recent[0]["id"] == game["id"] and recent[0]["character_name"] == "Mira"
     assert recent[0]["last_message"] and recent[0]["mood"] == "romantic"
+
+
+def test_chat_setup_rewrite_is_per_chat(client: TestClient, fake_llm: FakeLLM) -> None:
+    game, other = start(client), start(client)
+    original = client.get(f"/api/sessions/{game['id']}").json()["setup"]
+    assert original["custom"] == [] and original["scenario"]
+
+    premise = "A storm has trapped them inside the old library overnight."
+    r = client.put(f"/api/sessions/{game['id']}/setup", json={**original, "scenario": premise})
+    assert r.status_code == 200 and r.json()["custom"] == ["scenario"] and r.json()["scenario"] == premise
+    assert client.get(f"/api/sessions/{other['id']}").json()["setup"]["scenario"] == original["scenario"]
+
+    client.post(f"/api/sessions/{game['id']}/messages", json={"content": "Hello"})
+    system = next(c[0]["content"] for c in fake_llm.calls if premise in c[0]["content"])
+    assert original["scenario"][:40] not in system
+
+    # Same text as the card (or empty) follows the card again.
+    r = client.put(f"/api/sessions/{game['id']}/setup", json={**original, "scenario": ""})
+    assert r.json()["custom"] == [] and r.json()["scenario"] == original["scenario"]
+
+    unsafe = client.put(f"/api/sessions/{game['id']}/setup", json={**original, "scenario": "She is a 15-year-old student."})
+    assert unsafe.status_code == 422
+
+
+def test_edit_and_restore_story(client: TestClient) -> None:
+    from app.main import load_bundled_scenarios
+
+    shipped = client.get("/api/scenarios/mira?lang=en").json()
+    r = client.put("/api/scenarios/mira", json={"lang": "en", "fields": {"tagline": "A new hook.", "scenario": "A new premise."}})
+    assert r.status_code == 200, r.text
+    assert r.json()["scenario"] == "A new premise." and r.json()["tagline"] == "A new hook." and r.json()["edited"]
+
+    # A Ukrainian edit goes into the translation and leaves English alone.
+    client.put("/api/scenarios/mira", json={"lang": "uk", "fields": {"scenario": "Нова передісторія."}})
+    assert client.get("/api/scenarios/mira?lang=uk").json()["scenario"] == "Нова передісторія."
+    assert client.get("/api/scenarios/mira?lang=en").json()["scenario"] == "A new premise."
+
+    load_bundled_scenarios()  # a restart must not wipe the player's rewrite
+    assert client.get("/api/scenarios/mira?lang=en").json()["scenario"] == "A new premise."
+
+    r = client.post("/api/scenarios/mira/restore?lang=en")
+    assert r.status_code == 200 and not r.json()["edited"] and r.json()["scenario"] == shipped["scenario"]
+
+    bad = client.put("/api/scenarios/mira", json={"lang": "en", "fields": {"description": "A 16 year old girl."}})
+    assert bad.status_code == 422

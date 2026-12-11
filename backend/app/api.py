@@ -8,10 +8,10 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlmodel import Session, col, func, select
 
-from .cards import LANGUAGES, CardError, localize, normalize_card, parse_card_bytes, slugify, validate_card
+from .cards import EDITABLE_FIELDS, LANGUAGES, CardError, apply_edits, localize, normalize_card, parse_card_bytes, slugify, validate_card
 from .config import config
 from .db import get_db
-from .engine import MOODS, Engine, create_image, image_view, message_view, portrait_pending
+from .engine import MOODS, SETUP_FIELDS, Engine, create_image, game_view, image_view, message_view, portrait_pending
 from .images import ImageService, compose_prompts, resolve_style
 from .llm import LLM, LLMError
 from .models import GameSession, Image, Message, Scenario
@@ -55,7 +55,7 @@ def scenario_summary(db: Session, sc: Scenario, lang: str) -> dict[str, Any]:
     portrait = f"/api/images/{sc.reference_image_id}/file" if sc.reference_image_id else None
     return {
         "id": sc.id, "name": v["name"], "tagline": v["tagline"], "tags": v["tags"], "content_rating": v["content_rating"],
-        "age": v["age"], "bundled": sc.bundled, "portrait_url": portrait,
+        "age": v["age"], "bundled": sc.bundled, "edited": sc.edited, "portrait_url": portrait,
         "portrait_pending": portrait_pending(db, sc.id), "style": v["appearance"].get("style"),
         "saves": len(sessions), "last_session_id": sessions[0].id if sessions else None,
     }
@@ -119,6 +119,48 @@ def delete_scenario(scenario_id: str, db: Session = Depends(get_db)) -> None:
         raise HTTPException(400, "Bundled scenarios cannot be deleted.")
     db.delete(sc)
     db.commit()
+
+
+def _validated(card: dict[str, Any]) -> dict[str, Any]:
+    """Run edited text through the same safety rules as imported cards."""
+    try:
+        return validate_card(card)
+    except CardError as e:
+        raise HTTPException(422, {"code": e.code, "detail": e.detail, **e.extra}) from e
+    except SafetyError as e:
+        raise HTTPException(422, {"code": e.code, "detail": e.detail, "matches": e.matches}) from e
+
+
+class StoryEdit(BaseModel):
+    lang: str = "en"
+    fields: dict[str, str] = Field(default_factory=dict)
+
+
+@router.put("/scenarios/{scenario_id}")
+def edit_scenario(scenario_id: str, body: StoryEdit, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Rewrite a story for everyone who plays it. Text is stored for the language it was edited in."""
+    sc = _get_or_404(db, Scenario, scenario_id)
+    lang = _lang(db, body.lang)
+    edits = {k: v[:12000] for k, v in body.fields.items() if k in EDITABLE_FIELDS}
+    sc.card = _validated(apply_edits(sc.card, lang, edits))
+    sc.edited = True
+    db.add(sc)
+    db.commit()
+    return scenario_detail(db, sc, lang)
+
+
+@router.post("/scenarios/{scenario_id}/restore")
+def restore_scenario(scenario_id: str, lang: str | None = None, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Throw away the player's rewrite of a bundled story and reload the shipped card."""
+    sc = _get_or_404(db, Scenario, scenario_id)
+    source = next((p for d in (config.scenarios_dir, config.local_scenarios_dir) if (p := d / f"{sc.id}.json").is_file()), None)
+    if not sc.bundled or source is None:
+        raise HTTPException(400, "Only bundled stories have an original to restore.")
+    sc.card = _validated(normalize_card(json.loads(source.read_text(encoding="utf-8"))))
+    sc.edited = False
+    db.add(sc)
+    db.commit()
+    return scenario_detail(db, sc, _lang(db, lang))
 
 
 @router.post("/scenarios/{scenario_id}/portrait")
@@ -203,7 +245,7 @@ def start_session(body: StartSession, db: Session = Depends(get_db), eng: Engine
 def get_session(session_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
     game = _get_or_404(db, GameSession, session_id)
     sc = _get_or_404(db, Scenario, game.scenario_id)
-    view = localize(sc.card, game.language)
+    view = game_view(sc, game)
     msgs = db.exec(select(Message).where(Message.session_id == session_id).order_by(col(Message.id))).all()
     imgs = db.exec(select(Image).where(Image.session_id == session_id).order_by(col(Image.id))).all()
     return {
@@ -212,7 +254,12 @@ def get_session(session_id: int, db: Session = Depends(get_db)) -> dict[str, Any
         "mood": game.mood,
         "messages": [message_view(m) for m in msgs], "images": [image_view(i) for i in imgs],
         "memory": {"summary": game.summary, "facts": game.facts},
+        "setup": setup_view(game, view),
     }
+
+
+def setup_view(game: GameSession, view: dict[str, Any]) -> dict[str, Any]:
+    return {**{f: view[f] for f in SETUP_FIELDS}, "custom": [f for f in SETUP_FIELDS if getattr(game, f"setup_{f}")]}
 
 
 @router.delete("/sessions/{session_id}", status_code=204)
@@ -469,3 +516,27 @@ async def health(request: Request, db: Session = Depends(get_db)) -> dict[str, A
     except LLMError as e:
         llm_status["error"] = str(e)
     return {"llm": llm_status, "comfyui": {"ok": await request.app.state.images.comfy.ping()}}
+
+
+class Setup(BaseModel):
+    scenario: str = Field(default="", max_length=12000)
+    description: str = Field(default="", max_length=12000)
+    personality: str = Field(default="", max_length=6000)
+
+
+@router.put("/sessions/{session_id}/setup")
+async def put_setup(session_id: int, body: Setup, db: Session = Depends(get_db), eng: Engine = Depends(engine)) -> dict[str, Any]:
+    """Rewrite the story setup for this chat only. Text equal to the story card (or empty) follows the card again."""
+    async with eng.lock(session_id):
+        game = _get_or_404(db, GameSession, session_id)
+        sc = _get_or_404(db, Scenario, game.scenario_id)
+        base = localize(sc.card, game.language)
+        wanted = {f: getattr(body, f).strip() for f in SETUP_FIELDS}
+        custom = {f: t for f, t in wanted.items() if t and t != base[f].strip()}
+        if custom:
+            _validated(apply_edits(sc.card, game.language, custom))
+        for f in SETUP_FIELDS:
+            setattr(game, f"setup_{f}", custom.get(f, ""))
+        db.add(game)
+        db.commit()
+        return setup_view(game, game_view(sc, game))

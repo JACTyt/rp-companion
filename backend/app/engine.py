@@ -35,6 +35,18 @@ _TAG_MOODS = (
 Event = tuple[str, dict[str, Any]]
 
 
+SETUP_FIELDS = ("scenario", "description", "personality")
+
+
+def game_view(scenario: Scenario, game: GameSession) -> dict[str, Any]:
+    """The card in the chat's language, with this chat's own setup rewrites laid over it."""
+    view = localize(scenario.card, game.language)
+    for field in SETUP_FIELDS:
+        if custom := getattr(game, f"setup_{field}"):
+            view[field] = custom
+    return view
+
+
 def initial_mood(tags: list[str]) -> str:
     """Opening music before the first analysis, guessed from the card's genres."""
     lowered = {t.lower() for t in tags}
@@ -126,7 +138,7 @@ class Engine:
             scenario = db.get(Scenario, game.scenario_id)
             assert scenario is not None
             settings = get_settings(db)
-            view = localize(scenario.card, game.language)
+            view = game_view(scenario, game)
 
             if regenerate:
                 last = db.exec(select(Message).where(Message.session_id == session_id).order_by(col(Message.id).desc())).first()
@@ -253,7 +265,7 @@ class Engine:
             scenario = db.get(Scenario, game.scenario_id)
             assert scenario is not None
             model = get_settings(db)["llm_model"]
-            view = localize(scenario.card, game.language)
+            view = game_view(scenario, game)
             last = db.exec(
                 select(Message).where(Message.session_id == session_id, Message.role == "assistant").order_by(col(Message.id).desc())
             ).first()
@@ -297,7 +309,7 @@ class Engine:
                 return False
             scenario = db.get(Scenario, game.scenario_id)
             assert scenario is not None
-            view = localize(scenario.card, game.language)
+            view = game_view(scenario, game)
             model = get_settings(db)["llm_model"]
             upto = chunk[-1].id
             prev_summary, facts, player, lang = game.summary, list(game.facts), game.player_name, game.language
