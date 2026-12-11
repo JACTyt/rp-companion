@@ -3,6 +3,10 @@ __pycache__/
 *.pyc
 .venv/
 .pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
 
 # Node
 node_modules/
@@ -29,6 +33,13 @@ scenarios-local/
 
 # Design document (kept local)
 AI RP Companion*.md
+
+# Local runner overrides and logs
+runner.local.bat
+*.log
+
+# Claude Code local settings
+.claude/settings.local.json
 
 # OS / IDE
 .DS_Store

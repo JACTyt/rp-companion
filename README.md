@@ -3,10 +3,13 @@
 Local, open-source roleplay with an AI character. Pick a story, play the second character, and the AI plays its hero, describes actions, and sends generated scene photos with a consistent face at key moments. No accounts, no subscriptions, nothing leaves your machine.
 
 - 14 bundled anime-style stories (isekai, cyberpunk, dark fantasy, xianxia, office romcom, horror…) and ready-made portraits, in **English, Ukrainian and Russian**
-- A character gallery with genre filters, a chat list like a messenger, and a per-story gallery of every image you generate
+- A character library with genre filters, a chat list like a messenger, and a full-screen gallery per character
 - Free play: a card only sets up the background, the opening situation and the character; the AI improvises the rest
-- Streaming chat: `*actions*` in italics, speech as plain text; regenerate, edit, delete-from-here
-- Scene photos via ComfyUI + IP-Adapter (same face every time), editable prompt and regeneration
+- Edit any story from its page, or rewrite the setup of a single chat without touching the card
+- One app language (Settings): bundled texts are translated, new dialogue is written in it, past chats stay as they were
+- Streaming chat: `*actions*` in italics, speech as plain text; regenerate, edit, delete-from-here; scrolling up is never interrupted
+- Scene photos via ComfyUI + IP-Adapter (same face every time), in different shots and sizes; the AI decides when to send one
+- Picture editor: the full prompt, the negative prompt and the image model can be changed before regenerating
 - "Improve with AI" polishes your message before you send it
 - Music that follows the mood of the scene: generated in the browser, or your own files in [`music/`](music/README.md)
 - Transparent memory: an editable story summary and key facts
@@ -14,6 +17,24 @@ Local, open-source roleplay with an AI character. Pick a story, play the second 
 - Several saves per story, mobile-friendly UI
 
 ## Quick start
+
+### Windows, one click (no Docker)
+
+Install [uv](https://docs.astral.sh/uv/), [Node.js](https://nodejs.org/), [Ollama](https://ollama.com/) (`ollama pull mistral-nemo`) and ComfyUI (see [Development](#development)), then double-click **`runner.bat`**. It:
+
+1. on first run, creates the backend venv and installs the frontend packages;
+2. starts Ollama and ComfyUI unless they are already running;
+3. starts the backend (`:8000`) and the UI (`:5173`), each in its own window;
+4. opens <http://127.0.0.1:5173> once the UI answers.
+
+Close the service windows to stop. ComfyUI is looked for in `..\ComfyUI` next to this repo. To change that or other defaults, create a git-ignored `runner.local.bat`:
+
+```bat
+set COMFYUI_DIR=D:\AI\ComfyUI
+set COMFYUI_ARGS=--lowvram
+```
+
+### Docker
 
 Requirements: Docker with the NVIDIA Container Toolkit, and an NVIDIA GPU (around 12 GB VRAM recommended, not yet measured).
 

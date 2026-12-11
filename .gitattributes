@@ -2,3 +2,4 @@
 *.png binary
 *.jpg binary
 *.safetensors binary
+*.bat text eol=crlf
