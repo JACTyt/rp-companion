@@ -276,3 +276,18 @@ def test_edit_and_restore_story(client: TestClient) -> None:
 
     bad = client.put("/api/scenarios/mira", json={"lang": "en", "fields": {"description": "A 16 year old girl."}})
     assert bad.status_code == 422
+
+
+def test_chat_follows_app_language_without_rewriting_history(client: TestClient, fake_llm: FakeLLM) -> None:
+    game = start(client, lang="uk")  # a per-chat language request is ignored: the app's language (English) wins
+    opening = game["messages"][0]["content"]
+    assert game["language"] == "en"
+
+    client.put("/api/settings", json={"language": "uk"})
+    client.post(f"/api/sessions/{game['id']}/messages", json={"content": "Привіт"})
+    roleplay = [c for c in fake_llm.calls if "Ukrainian" in c[0]["content"]]
+    assert roleplay, "the next reply must be written in the new app language"
+
+    after = client.get(f"/api/sessions/{game['id']}").json()
+    assert after["messages"][0]["content"] == opening  # history keeps its language
+    assert after["language"] == "uk"

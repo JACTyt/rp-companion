@@ -1,14 +1,14 @@
 import { useEffect, useState } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import { api, type Lang, type RecentSession } from "../api";
-import { LANGUAGE_NAMES, useI18n } from "../i18n";
+import { useI18n } from "../i18n";
 import { Portrait } from "./ui";
 
 /** Strip *action* markers so the preview reads as plain text. */
 const preview = (text: string) => text.replace(/\*/g, "").replace(/\s+/g, " ").trim();
 
 export function Sidebar({ open, onNavigate }: { open: boolean; onNavigate: () => void }) {
-  const { t, lang, setLang } = useI18n();
+  const { t, lang } = useI18n();
   const location = useLocation();
   const [chats, setChats] = useState<RecentSession[] | null>(null);
 
@@ -59,17 +59,6 @@ export function Sidebar({ open, onNavigate }: { open: boolean; onNavigate: () =>
           </li>
         ))}
       </ul>
-
-      <label className="side-lang">
-        <span className="sr-only">Language</span>
-        <select className="input" value={lang} onChange={(e) => setLang(e.target.value as Lang)}>
-          {(Object.keys(LANGUAGE_NAMES) as Lang[]).map((l) => (
-            <option key={l} value={l}>
-              {LANGUAGE_NAMES[l]}
-            </option>
-          ))}
-        </select>
-      </label>
     </aside>
   );
 }

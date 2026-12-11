@@ -207,7 +207,7 @@ def recent_sessions(limit: int = 50, db: Session = Depends(get_db)) -> list[dict
         sc = db.get(Scenario, g.scenario_id)
         if sc is None:
             continue
-        view = localize(sc.card, g.language)
+        view = localize(sc.card, get_settings(db)["language"])
         last = db.exec(select(Message).where(Message.session_id == g.id).order_by(col(Message.id).desc())).first()
         out.append(session_summary(db, g) | {
             "scenario_id": sc.id, "character_name": view["name"],
@@ -233,11 +233,11 @@ class StartSession(BaseModel):
 def start_session(body: StartSession, db: Session = Depends(get_db), eng: Engine = Depends(engine)) -> dict[str, Any]:
     sc = _get_or_404(db, Scenario, body.scenario_id)
     settings = get_settings(db)
-    view = localize(sc.card, _lang(db, body.language))
+    view = localize(sc.card, _lang(db, None))  # chats always use the app's language
     if view["content_rating"] == "nsfw" and not settings["nsfw"]:
         raise HTTPException(403, {"code": "nsfw_disabled", "detail": "Enable NSFW mode in settings to play this scenario."})
     name = body.player_name.strip() or view["player_role"].get("default_name") or "Traveler"
-    game = eng.start_session(db, sc, name, _lang(db, body.language))
+    game = eng.start_session(db, sc, name, _lang(db, None))
     return get_session(game.id, db)  # type: ignore[arg-type]
 
 
@@ -245,7 +245,7 @@ def start_session(body: StartSession, db: Session = Depends(get_db), eng: Engine
 def get_session(session_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
     game = _get_or_404(db, GameSession, session_id)
     sc = _get_or_404(db, Scenario, game.scenario_id)
-    view = game_view(sc, game)
+    view = game_view(db, sc, game)
     msgs = db.exec(select(Message).where(Message.session_id == session_id).order_by(col(Message.id))).all()
     imgs = db.exec(select(Image).where(Image.session_id == session_id).order_by(col(Image.id))).all()
     return {
@@ -530,6 +530,7 @@ async def put_setup(session_id: int, body: Setup, db: Session = Depends(get_db),
     async with eng.lock(session_id):
         game = _get_or_404(db, GameSession, session_id)
         sc = _get_or_404(db, Scenario, game.scenario_id)
+        game_view(db, sc, game)  # syncs the chat to the app's language
         base = localize(sc.card, game.language)
         wanted = {f: getattr(body, f).strip() for f in SETUP_FIELDS}
         custom = {f: t for f, t in wanted.items() if t and t != base[f].strip()}
@@ -539,4 +540,4 @@ async def put_setup(session_id: int, body: Setup, db: Session = Depends(get_db),
             setattr(game, f"setup_{f}", custom.get(f, ""))
         db.add(game)
         db.commit()
-        return setup_view(game, game_view(sc, game))
+        return setup_view(game, game_view(db, sc, game))

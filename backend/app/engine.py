@@ -38,8 +38,13 @@ Event = tuple[str, dict[str, Any]]
 SETUP_FIELDS = ("scenario", "description", "personality")
 
 
-def game_view(scenario: Scenario, game: GameSession) -> dict[str, Any]:
-    """The card in the chat's language, with this chat's own setup rewrites laid over it."""
+def game_view(db: Session, scenario: Scenario, game: GameSession) -> dict[str, Any]:
+    """The card in the app's active language, with this chat's own setup rewrites laid over it.
+
+    There is one language for the whole app (Settings). A chat follows it from the next reply on;
+    messages already written keep the language they were written in.
+    """
+    game.language = get_settings(db)["language"]
     view = localize(scenario.card, game.language)
     for field in SETUP_FIELDS:
         if custom := getattr(game, f"setup_{field}"):
@@ -138,7 +143,7 @@ class Engine:
             scenario = db.get(Scenario, game.scenario_id)
             assert scenario is not None
             settings = get_settings(db)
-            view = game_view(scenario, game)
+            view = game_view(db, scenario, game)
 
             if regenerate:
                 last = db.exec(select(Message).where(Message.session_id == session_id).order_by(col(Message.id).desc())).first()
@@ -265,7 +270,7 @@ class Engine:
             scenario = db.get(Scenario, game.scenario_id)
             assert scenario is not None
             model = get_settings(db)["llm_model"]
-            view = game_view(scenario, game)
+            view = game_view(db, scenario, game)
             last = db.exec(
                 select(Message).where(Message.session_id == session_id, Message.role == "assistant").order_by(col(Message.id).desc())
             ).first()
@@ -309,7 +314,7 @@ class Engine:
                 return False
             scenario = db.get(Scenario, game.scenario_id)
             assert scenario is not None
-            view = game_view(scenario, game)
+            view = game_view(db, scenario, game)
             model = get_settings(db)["llm_model"]
             upto = chunk[-1].id
             prev_summary, facts, player, lang = game.summary, list(game.facts), game.player_name, game.language

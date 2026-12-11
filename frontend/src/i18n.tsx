@@ -97,7 +97,7 @@ const en = {
 
   "set.title": "Settings",
   "set.language": "Language",
-  "set.languageHint": "Interface language and the language new stories are played in.",
+  "set.languageHint": "One language for the whole app: the interface and the stories switch to it, and new replies in every chat are written in it. Messages already written stay as they are.",
   "set.model": "Language model",
   "set.modelHint": "Any model available in Ollama (or your OpenAI-compatible server).",
   "set.style": "Image style",
@@ -262,7 +262,7 @@ const uk: Dict = {
 
   "set.title": "Налаштування",
   "set.language": "Мова",
-  "set.languageHint": "Мова інтерфейсу і мова, якою граються нові історії.",
+  "set.languageHint": "Одна мова для всього застосунку: інтерфейс та історії перемикаються на неї, а нові репліки в усіх чатах пишуться нею. Уже написані повідомлення лишаються як є.",
   "set.model": "Мовна модель",
   "set.modelHint": "Будь-яка модель з Ollama (або вашого OpenAI-сумісного сервера).",
   "set.style": "Стиль зображень",
@@ -424,7 +424,7 @@ const ru: Dict = {
 
   "set.title": "Настройки",
   "set.language": "Язык",
-  "set.languageHint": "Язык интерфейса и язык, на котором играются новые истории.",
+  "set.languageHint": "Один язык для всего приложения: интерфейс и истории переключаются на него, а новые реплики во всех чатах пишутся на нём. Уже написанные сообщения остаются как есть.",
   "set.model": "Языковая модель",
   "set.modelHint": "Любая модель из Ollama (или вашего OpenAI-совместимого сервера).",
   "set.style": "Стиль изображений",
